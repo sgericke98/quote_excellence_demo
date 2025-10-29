@@ -51,6 +51,7 @@ interface Quote {
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
   validationsPassed?: number;
   totalValidations?: number;
+  approvedByDealDesk?: boolean;
 }
 
 interface FullQuoteData {
@@ -93,6 +94,7 @@ interface FullQuoteData {
     timestamp: string;
   }[] | null;
   creation_status: 'approved' | 'to_be_reviewed' | 'discarded';
+  approved_by_deal_desk: boolean | null;
   created_at: string | null;
   updated_at: string | null;
   companies?: { name: string; industry: string; region: string; segment: string } | null;
@@ -125,6 +127,20 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
   // Helper function to get the data source (prefer fullQuoteData, fallback to fetched data)
   const getData = () => fullQuoteData || fullQuoteDataFallback;
 
+  const getDealDeskApprovalStatus = (): boolean => {
+    const data = getData();
+
+    if (typeof data?.approved_by_deal_desk === "boolean") {
+      return data.approved_by_deal_desk;
+    }
+
+    if (typeof quote.approvedByDealDesk === "boolean") {
+      return quote.approvedByDealDesk;
+    }
+
+    return false;
+  };
+
   useEffect(() => {
     // Fetch complete quote data if not available in fullQuoteData
     const fetchFullQuoteData = async () => {
@@ -150,38 +166,39 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
       // Use complete data if available, otherwise fall back to basic quote data
       const completeData = getData();
       
-      // Only calculate if we have complete data (with company details)
-      if (!completeData || !completeData.company_id) {
+      if (!completeData) {
         console.log('🔍 QuoteDetail - Waiting for complete data...');
         setLoading(true);
         return;
       }
-      
-      const quoteDataForValidation = completeData;
-      
-      // Generate dynamic validation results using the ValidationService
-      const dynamicResults = await ValidationService.generateValidationResults(quoteDataForValidation);
-      
-      setValidationResults(dynamicResults);
-      
-      // Debug logging for validation counts
-      console.log('🔍 QuoteDetail - Validation Summary:', ValidationService.getValidationSummary(dynamicResults));
-      console.log('🔍 QuoteDetail - Quote ID:', quote.id);
-      console.log('🔍 QuoteDetail - Data source:', completeData ? 'fullQuoteData' : 'quote');
-      
-      // Calculate and set the dynamic status
-      const calculatedStatus = ValidationService.calculateQuoteStatus(dynamicResults);
-      setDynamicStatus(calculatedStatus);
-      
-      // Update quote status in database based on validation results
+
+      setLoading(true);
+
       try {
+        const quoteDataForValidation = completeData;
+
+        // Generate dynamic validation results using the ValidationService
+        const dynamicResults = await ValidationService.generateValidationResults(quoteDataForValidation);
+
+        setValidationResults(dynamicResults);
+
+        // Debug logging for validation counts
+        console.log('🔍 QuoteDetail - Validation Summary:', ValidationService.getValidationSummary(dynamicResults));
+        console.log('🔍 QuoteDetail - Quote ID:', quote.id);
+        console.log('🔍 QuoteDetail - Data source:', completeData ? 'fullQuoteData' : 'quote');
+
+        // Calculate and set the dynamic status
+        const calculatedStatus = ValidationService.calculateQuoteStatus(dynamicResults);
+        setDynamicStatus(calculatedStatus);
+
+        // Update quote status in database based on validation results
         await ValidationService.updateQuoteStatus(quote.id, dynamicResults);
         console.log('🔍 QuoteDetail - Quote status updated successfully');
       } catch (error) {
         console.error('Error updating quote status:', error);
+      } finally {
+        setLoading(false);
       }
-      
-      setLoading(false);
     };
 
     calculateValidationResults();
@@ -190,6 +207,19 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
   // Use dynamic status for the config
   const config = statusConfig[dynamicStatus];
   const StatusIcon = config.icon;
+  const dealDeskApproved = getDealDeskApprovalStatus();
+  const dealDeskBadgeConfig = dealDeskApproved
+    ? {
+        label: "Deal Desk Approved",
+        icon: CheckCircle2,
+        className: "bg-success/20 text-success border-success/30",
+      }
+    : {
+        label: "Pending Deal Desk Approval",
+        icon: AlertCircle,
+        className: "bg-warning/20 text-warning border-warning/30",
+      };
+  const DealDeskIcon = dealDeskBadgeConfig.icon;
 
   return (
     <div className="min-h-screen bg-background p-6">
@@ -211,7 +241,10 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
                 <Badge>{quote.accountName}</Badge>
                 <Badge>{quote.opportunityType}</Badge>
                 <Badge>{quote.totalValue}</Badge>
-                <Badge variant="outline">{formatCreationStatus(getData()?.creation_status || quote.creationStatus || 'N/A')}</Badge>
+                <Badge className={`${dealDeskBadgeConfig.className} inline-flex items-center gap-1`}>
+                  <DealDeskIcon className="h-3.5 w-3.5" />
+                  {dealDeskBadgeConfig.label}
+                </Badge>
               </div>
             </div>
           </div>
@@ -224,6 +257,7 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
               { label: "Account Name", value: quote.accountName },
               { label: "Account Executive", value: quote.accountExecutive },
               { label: "Creation Status", value: formatCreationStatus(getData()?.creation_status || quote.creationStatus || "N/A") },
+              { label: "Deal Desk Approval", value: dealDeskApproved ? "Approved" : "Pending Review" },
               { label: "Segment", value: getData()?.companies?.segment || getData()?.segment || "N/A" },
               { label: "Industry", value: getData()?.companies?.industry || getData()?.industry || "N/A" },
               { label: "Region", value: getData()?.companies?.region || getData()?.region || "N/A" },

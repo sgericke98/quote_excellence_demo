@@ -19,6 +19,7 @@ interface QuoteForDisplay {
   creationStatus: Database['public']['Enums']['quote_creation_status'];
   validationsPassed?: number;
   totalValidations?: number;
+  approvedByDealDesk: boolean;
 }
 
 interface PageProps {
@@ -73,6 +74,7 @@ export default function QuoteDetailPage({ params }: PageProps) {
           creationStatus: quoteData.creation_status,
           validationsPassed: quoteData.validations_passed || 0,
           totalValidations: quoteData.total_validations || 0,
+          approvedByDealDesk: quoteData.approved_by_deal_desk ?? false,
         };
 
         setQuote(displayQuote);

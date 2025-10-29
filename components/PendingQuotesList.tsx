@@ -107,6 +107,7 @@ export function PendingQuotesList({ quotes, onApprove, onReject }: PendingQuotes
       totalValue: formatCurrency(quote.total_value),
       status: 'flag-review' as const, // Draft quotes are flagged for review
       creationStatus: 'to_be_reviewed' as const,
+      approvedByDealDesk: quote.status === 'approved',
     };
   };
 
