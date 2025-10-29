@@ -6,7 +6,6 @@ import type { QuoteStatus } from "@/components/QuoteCard";
 import { useState, useMemo, useEffect, type MouseEvent } from "react";
 import { ValidationService } from "@/lib/validation-service";
 import { SupabaseService } from "@/lib/supabase-service";
-import { getCachedData, setCachedData, getQuoteValidationsCacheKey } from "@/lib/cache-utils";
 
 interface Quote {
   id: string;
@@ -77,19 +76,9 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
   useEffect(() => {
     const calculateValidationData = async () => {
       setIsCalculatingValidations(true);
-      
-      // Check cache first
-      const cacheKey = getQuoteValidationsCacheKey(quotes.map(q => q.id));
-      const cachedData = getCachedData<Record<string, { status: QuoteStatus; passed: number; total: number }>>(cacheKey);
-      
-      if (cachedData) {
-        setDynamicValidationData(cachedData);
-        setIsCalculatingValidations(false);
-        return;
-      }
-      
+
       const validationData: Record<string, { status: QuoteStatus; passed: number; total: number }> = {};
-      
+
       for (const quote of quotes) {
         try {
           // Get full quote data
@@ -99,7 +88,7 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
             const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
             const summary = ValidationService.getValidationSummary(validationResults);
             const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
-            
+
             validationData[quote.id] = {
               status: calculatedStatus,
               passed: summary.passed,
@@ -116,17 +105,15 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
           };
         }
       }
-      
+
       setDynamicValidationData(validationData);
-      
-      // Cache the results
-      setCachedData(cacheKey, validationData);
-      
       setIsCalculatingValidations(false);
     };
 
     if (quotes.length > 0) {
       calculateValidationData();
+    } else {
+      setDynamicValidationData({});
     }
   }, [quotes]);
 

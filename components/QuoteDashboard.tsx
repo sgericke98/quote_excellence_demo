@@ -12,7 +12,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Search, Filter, X } from "lucide-react";
 import { ValidationService } from "@/lib/validation-service";
 import { SupabaseService } from "@/lib/supabase-service";
-import { getCachedData, setCachedData, getStatusCountsCacheKey } from "@/lib/cache-utils";
 
 interface Quote {
   id: string;
@@ -56,17 +55,7 @@ export function QuoteDashboard({
   useEffect(() => {
     const calculateDynamicStatusCounts = async () => {
       setIsCalculatingStatus(true);
-      
-      // Check cache first
-      const cacheKey = getStatusCountsCacheKey(allQuotes.map(q => q.id));
-      const cachedData = getCachedData<{ autoAccept: number; autoFail: number; flagReview: number }>(cacheKey);
-      
-      if (cachedData) {
-        setDynamicStatusCounts(cachedData);
-        setIsCalculatingStatus(false);
-        return;
-      }
-      
+
       const counts = {
         autoAccept: 0,
         autoFail: 0,
@@ -77,7 +66,7 @@ export function QuoteDashboard({
       const batchSize = 10;
       for (let i = 0; i < allQuotes.length; i += batchSize) {
         const batch = allQuotes.slice(i, i + batchSize);
-        
+
         await Promise.all(batch.map(async (quote) => {
           try {
             // Get full quote data
@@ -86,7 +75,7 @@ export function QuoteDashboard({
               // Calculate real validation results
               const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
               const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
-              
+
               switch (calculatedStatus) {
                 case 'auto-accept':
                   counts.autoAccept++;
@@ -106,15 +95,17 @@ export function QuoteDashboard({
       }
 
       setDynamicStatusCounts(counts);
-      
-      // Cache the results
-      setCachedData(cacheKey, counts);
-      
       setIsCalculatingStatus(false);
     };
 
     if (allQuotes.length > 0) {
       calculateDynamicStatusCounts();
+    } else {
+      setDynamicStatusCounts({
+        autoAccept: 0,
+        autoFail: 0,
+        flagReview: 0
+      });
     }
   }, [allQuotes]);
 
