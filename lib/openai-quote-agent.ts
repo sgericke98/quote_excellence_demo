@@ -550,7 +550,7 @@ Always use the exact company IDs from the MCP context when available. If a compa
    */
   private static async getNextQuoteId(): Promise<{ nextQuoteId: string; lastApprovedQuoteId: string | null }> {
     try {
-      const { data, error } = await supabase
+      const { data: approvedQuote, error: approvedError } = await supabase
         .from('quotes')
         .select('id, created_at')
         .eq('creation_status', 'approved')
@@ -559,15 +559,32 @@ Always use the exact company IDs from the MCP context when available. If a compa
         .limit(1)
         .maybeSingle();
 
-      if (error) {
-        console.error('Error fetching last approved quote ID:', error);
-        const fallbackId = this.buildDefaultQuoteId();
-        return { nextQuoteId: fallbackId, lastApprovedQuoteId: null };
+      if (approvedError) {
+        console.error('Error fetching last approved quote ID:', approvedError);
       }
 
-      const lastId = data?.id ?? null;
-      const nextId = this.computeNextQuoteId(lastId);
-      return { nextQuoteId: nextId, lastApprovedQuoteId: lastId };
+      const { data: latestQuote, error: latestError } = await supabase
+        .from('quotes')
+        .select('id, created_at')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestError) {
+        console.error('Error fetching latest quote ID:', latestError);
+      }
+
+      const lastApprovedId = approvedQuote?.id ?? null;
+      const baseId = latestQuote?.id ?? lastApprovedId;
+
+      if (!baseId) {
+        const fallbackId = this.buildDefaultQuoteId();
+        return { nextQuoteId: fallbackId, lastApprovedQuoteId: lastApprovedId };
+      }
+
+      const nextId = this.computeNextQuoteId(baseId);
+      return { nextQuoteId: nextId, lastApprovedQuoteId: lastApprovedId };
     } catch (err) {
       console.error('Unexpected error determining next quote ID:', err);
       const fallbackId = this.buildDefaultQuoteId();
