@@ -1,11 +1,15 @@
 import { supabaseClient } from './supabase-client';
-import type { Database } from '@/integrations/supabase/types';
+import type { Database, Json } from '@/integrations/supabase/types';
 
 type Quote = Database['public']['Tables']['quotes']['Row'];
 // type QuoteWithDetails = Database['public']['Functions']['get_quotes_with_details']['Returns'][0]; // Function doesn't exist
 type QuoteStatistics = Database['public']['Functions']['get_quote_statistics']['Returns'][0];
 // type QuoteValidationResult = Database['public']['Functions']['get_quote_validation_results']['Returns'][0]; // Using dynamic validation now
 type QuoteByAE = Database['public']['Functions']['get_quotes_by_account_executive']['Returns'][0];
+type ValidationRuleRow = Database['public']['Tables']['validation_rules']['Row'];
+type ValidationRuleInsert = Database['public']['Tables']['validation_rules']['Insert'];
+type ValidationCategoryRow = Database['public']['Tables']['validation_categories']['Row'];
+type ValidationRuleStatus = Database['public']['Enums']['validation_rule_status'];
 
 export interface QuoteData {
   id: string;
@@ -402,13 +406,28 @@ export class SupabaseService {
     return data || [];
   }
 
-  // Get validation rules
-  static async getValidationRules(): Promise<any[]> {
+  // Get active validation rules with their categories
+  static async getActiveValidationRules(): Promise<any[]> {
     const { data, error } = await supabaseClient
       .from('validation_rules')
-      .select('*')
-      .eq('is_active', true)
-      .order('category', { ascending: true })
+      .select(`
+        id,
+        name,
+        description,
+        rule_type,
+        rule_config,
+        metadata,
+        status,
+        validation_categories (
+          id,
+          key,
+          name,
+          description,
+          sort_order
+        )
+      `)
+      .eq('status', 'active')
+      .order('sort_order', { ascending: true, foreignTable: 'validation_categories' })
       .order('name', { ascending: true });
 
     if (error) {

@@ -160,7 +160,7 @@ export function QuoteDetail({ quote, fullQuoteData, onBack }: QuoteDetailProps) 
       const quoteDataForValidation = completeData;
       
       // Generate dynamic validation results using the ValidationService
-      const dynamicResults = ValidationService.generateValidationResults(quoteDataForValidation);
+      const dynamicResults = await ValidationService.generateValidationResults(quoteDataForValidation);
       
       setValidationResults(dynamicResults);
       

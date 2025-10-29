@@ -93,7 +93,7 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: Qu
           const fullQuoteData = await SupabaseService.getQuoteById(quote.id);
           if (fullQuoteData) {
             // Calculate real validation results
-            const validationResults = ValidationService.generateValidationResults(fullQuoteData);
+            const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
             const summary = ValidationService.getValidationSummary(validationResults);
             const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
             

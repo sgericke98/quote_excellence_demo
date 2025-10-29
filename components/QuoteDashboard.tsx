@@ -81,7 +81,7 @@ export function QuoteDashboard({
             const fullQuoteData = await SupabaseService.getQuoteById(quote.id);
             if (fullQuoteData) {
               // Calculate real validation results
-              const validationResults = ValidationService.generateValidationResults(fullQuoteData);
+              const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
               const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
               
               switch (calculatedStatus) {

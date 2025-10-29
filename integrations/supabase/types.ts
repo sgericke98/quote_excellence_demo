@@ -304,35 +304,91 @@ export type Database = {
           },
         ]
       }
+      validation_categories: {
+        Row: {
+          created_at: string
+          description: string | null
+          id: string
+          key: string
+          name: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          description?: string | null
+          id?: string
+          key: string
+          name: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          description?: string | null
+          id?: string
+          key?: string
+          name?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       validation_rules: {
         Row: {
-          category: string
+          category_id: string
           created_at: string | null
+          created_by: string | null
           description: string | null
           id: string
           is_active: boolean | null
+          metadata: Json
           name: string
+          rule_config: Json
+          rule_type: string
+          status: Database["public"]["Enums"]["validation_rule_status"]
           updated_at: string | null
+          updated_by: string | null
         }
         Insert: {
-          category: string
+          category_id: string
           created_at?: string | null
+          created_by?: string | null
           description?: string | null
           id?: string
           is_active?: boolean | null
+          metadata?: Json
           name: string
+          rule_config?: Json
+          rule_type?: string
+          status?: Database["public"]["Enums"]["validation_rule_status"]
           updated_at?: string | null
+          updated_by?: string | null
         }
         Update: {
-          category?: string
+          category_id?: string
           created_at?: string | null
+          created_by?: string | null
           description?: string | null
           id?: string
           is_active?: boolean | null
+          metadata?: Json
           name?: string
+          rule_config?: Json
+          rule_type?: string
+          status?: Database["public"]["Enums"]["validation_rule_status"]
           updated_at?: string | null
+          updated_by?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "validation_rules_category_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "validation_categories"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
@@ -376,6 +432,7 @@ export type Database = {
       opportunity_type: "New Business" | "Expansion" | "Renewal"
       quote_creation_status: "approved" | "to_be_reviewed" | "discarded"
       quote_status: "auto-accept" | "auto-fail" | "flag-review" | "draft"
+      validation_rule_status: "draft" | "active" | "archived"
       validation_status: "passed" | "failed" | "warning"
     }
     CompositeTypes: {
@@ -508,6 +565,7 @@ export const Constants = {
       opportunity_type: ["New Business", "Expansion", "Renewal"],
       quote_creation_status: ["approved", "to_be_reviewed", "discarded"],
       quote_status: ["auto-accept", "auto-fail", "flag-review", "draft"],
+      validation_rule_status: ["draft", "active", "archived"],
       validation_status: ["passed", "failed", "warning"],
     },
   },

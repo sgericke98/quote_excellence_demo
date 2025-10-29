@@ -174,7 +174,7 @@ export function AIQuoteAgentTabs() {
     <div className="w-full max-w-7xl mx-auto px-4 py-8">
       {/* Header Section */}
       <div className="mb-8">
-        <h1 className="text-3xl font-semibold text-foreground mb-2">AI Quote Agent</h1>
+        <h1 className="text-3xl font-semibold text-foreground mb-2">AI Quote Generation Agent</h1>
         <p className="text-muted-foreground">Create and manage quotes using natural language</p>
       </div>
 
