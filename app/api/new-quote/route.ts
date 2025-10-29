@@ -17,6 +17,7 @@ const mockQuotes: any[] = [];
 // AI Agent processing function using OpenAI with structured outputs
 async function processNaturalLanguageInput(text: string) {
   try {
+    console.log('🔍 Text:', text);
     console.log('🤖 Processing natural language input with OpenAI agent...');
     
     // Use the OpenAI Quote Agent with structured outputs

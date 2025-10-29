@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { MCPServer } from './mcp-server';
+import type { ProductContext } from './mcp-server';
 import { getOpenAIClient } from './openai-client';
 
 // Initialize OpenAI client
@@ -42,11 +43,11 @@ const quoteProcessingSchema = {
     },
     product_family: {
       type: "string",
-      description: "Primary product family (e.g., Enterprise DLP, Email Protection, Advanced Threat Protection)"
+      description: "Primary product family (combine multiples with ' + ', e.g., 'Enterprise DLP + Email Protection')"
     },
     primary_sku: {
       type: "string",
-      description: "Primary SKU for the product"
+      description: "Primary SKU for the product (combine multiples with ' + ' when applicable)"
     },
     quantity: {
       type: "number",
@@ -321,6 +322,7 @@ ${productContext.map(p => `- ${p.productFamily} (SKU: ${p.sku}, List Price: $${p
   Discount Ranges: ${p.commonDiscounts.map(d => `${d.segment}: ${d.minDiscount}-${d.maxDiscount}%`).join(', ')}`).join('\n')}
 
 PRICING INTELLIGENCE:
+- When multiple products are requested, include all of them in product_family using " + " (e.g., "Enterprise DLP + Email Protection") and reflect all matching SKUs.
 - Use historical data to suggest appropriate discounts
 - Consider company segment and deal size for pricing
 - Enterprise customers typically get 15-25% discount
@@ -369,12 +371,20 @@ Always use the exact company IDs from the MCP context when available. If a compa
 
       const parsedData = JSON.parse(completion.choices[0].message.content || '{}');
       parsedData.quote_id = nextQuoteId;
+
       if (typeof parsedData.account_executive_id === "string" && parsedData.account_executive_id.trim() === "") {
         parsedData.account_executive_id = null;
       }
+
+      this.consolidateProducts(parsedData, productContext);
+
+      parsedData.term_start = this.sanitizeDate(parsedData.term_start);
+      parsedData.term_end = this.sanitizeDate(parsedData.term_end);
+      parsedData.close_date = this.sanitizeDate(parsedData.close_date);
+
       const computedTermEnd = this.computeTermEnd(parsedData.term_start, parsedData.term_length);
       if (computedTermEnd) {
-        parsedData.term_end = computedTermEnd;
+        parsedData.term_end = this.sanitizeDate(computedTermEnd);
       }
 
       const normalizedProbability = this.normalizeProbability(parsedData.probability);
@@ -683,5 +693,180 @@ Always use the exact company IDs from the MCP context when available. If a compa
   private static buildDefaultQuoteId(): string {
     const year = new Date().getFullYear();
     return `Q-${year}-0001`;
+  }
+
+  private static consolidateProducts(parsedData: any, productContext: ProductContext[]): void {
+    const catalog = Array.isArray(productContext) ? productContext : [];
+    const productMap = new Map<string, { productFamily: string; sku?: string }>();
+
+    const addCandidate = (candidate: unknown) => {
+      if (candidate === null || candidate === undefined) {
+        return;
+      }
+
+      if (typeof candidate === "string") {
+        const segments = this.splitProductCandidates(candidate);
+        segments.forEach(segment => {
+          const resolved = this.resolveProduct(segment, catalog);
+          if (resolved) {
+            productMap.set(resolved.productFamily, resolved);
+          }
+        });
+        return;
+      }
+
+      if (Array.isArray(candidate)) {
+        candidate.forEach(value => addCandidate(value));
+      }
+    };
+
+    addCandidate(parsedData.product_family);
+
+    const extractedProducts = parsedData?.extracted_entities?.products;
+    if (Array.isArray(extractedProducts)) {
+      extractedProducts.forEach(item => addCandidate(item));
+    }
+
+    addCandidate(parsedData.secondary_products);
+    addCandidate(parsedData.additional_products);
+    addCandidate(parsedData.products);
+
+    const productNames = Array.from(productMap.keys());
+
+    if (productNames.length === 0) {
+      if (typeof parsedData.product_family === "string") {
+        const trimmed = parsedData.product_family.trim();
+        parsedData.product_family = trimmed.length > 0 ? trimmed : null;
+      } else {
+        parsedData.product_family = null;
+      }
+      return;
+    }
+
+    parsedData.product_family = productNames.join(' + ');
+
+    const skus = Array.from(productMap.values())
+      .map(item => item.sku)
+      .filter((sku): sku is string => typeof sku === "string" && sku.length > 0);
+
+    if (skus.length > 0) {
+      parsedData.primary_sku = skus.length === 1 ? skus[0] : skus.join(' + ');
+    }
+  }
+
+  private static splitProductCandidates(text: string): string[] {
+    if (typeof text !== "string") {
+      return [];
+    }
+
+    const cleaned = text
+      .replace(/[\n\r]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleaned) {
+      return [];
+    }
+
+    return cleaned
+      .split(/\s*(?:\+|,|\/|&|\bwith\b|\bplus\b|\bincluding\b|\balong with\b)\s*/i)
+      .map(segment => segment.trim())
+      .filter(segment => segment.length > 0);
+  }
+
+  private static resolveProduct(candidate: string, productContext: ProductContext[]): { productFamily: string; sku?: string } | null {
+    if (!candidate) {
+      return null;
+    }
+
+    const normalized = candidate
+      .replace(/[^A-Za-z0-9/\-+&\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized) {
+      return null;
+    }
+
+    const lower = normalized.toLowerCase();
+
+    const exact = productContext.find(product => product.productFamily.toLowerCase() === lower);
+    if (exact) {
+      return { productFamily: exact.productFamily, sku: exact.sku };
+    }
+
+    const contained = productContext.find(product => lower.includes(product.productFamily.toLowerCase()));
+    if (contained) {
+      return { productFamily: contained.productFamily, sku: contained.sku };
+    }
+
+    const containsCandidate = productContext.find(product => product.productFamily.toLowerCase().includes(lower));
+    if (containsCandidate) {
+      return { productFamily: containsCandidate.productFamily, sku: containsCandidate.sku };
+    }
+
+    const words = lower.split(' ').filter(Boolean);
+    if (words.length > 1) {
+      const wordMatch = productContext.find(product => {
+        const productLower = product.productFamily.toLowerCase();
+        return words.every(word => productLower.includes(word));
+      });
+      if (wordMatch) {
+        return { productFamily: wordMatch.productFamily, sku: wordMatch.sku };
+      }
+    }
+
+    const capitalized = normalized
+      .split(' ')
+      .filter(Boolean)
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ');
+
+    return { productFamily: capitalized };
+  }
+
+  private static sanitizeDate(value: unknown): string | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
+    }
+
+    if (typeof value !== "string") {
+      return null;
+    }
+
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!isoDatePattern.test(trimmed)) {
+      return null;
+    }
+
+    const [yearStr, monthStr, dayStr] = trimmed.split("-");
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const day = Number(dayStr);
+
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+      return null;
+    }
+
+    if (year < 1900) {
+      return null;
+    }
+
+    const date = new Date(`${trimmed}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) {
+      return null;
+    }
+
+    const normalized = date.toISOString().slice(0, 10);
+    return normalized === trimmed ? normalized : null;
   }
 }
