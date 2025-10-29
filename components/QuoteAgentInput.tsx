@@ -37,16 +37,12 @@ export function QuoteAgentInput({ onQuoteCreated }: QuoteAgentInputProps) {
   // Function to progressively show chain of thought steps
   const showChainOfThoughtProgressively = async (chainOfThought: QuoteResponse['chainOfThought']) => {
     if (!chainOfThought) return;
-    
+
     setIsProcessingSteps(true);
     setVisibleSteps([]);
-    
-    for (let i = 0; i < chainOfThought.length; i++) {
-      const delay = Math.random() * 2000 + 1500;
-      await new Promise(resolve => setTimeout(resolve, delay));
-      setVisibleSteps(prev => [...prev, i]);
-    }
-    
+
+    setVisibleSteps(chainOfThought.map((_, index) => index));
+
     setIsProcessingSteps(false);
   };
 

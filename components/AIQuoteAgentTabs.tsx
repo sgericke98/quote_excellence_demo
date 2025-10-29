@@ -22,6 +22,7 @@ interface PendingQuote {
   created_at: string;
   status: 'pending' | 'approved' | 'rejected';
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
+  account_executive_name?: string | null;
 }
 
 // Initialize Supabase client
@@ -44,9 +45,12 @@ export function AIQuoteAgentTabs() {
           companies (
             id,
             name
+          ),
+          account_executives (
+            id,
+            name
           )
         `)
-          .eq('status', 'draft')
           .eq('creation_status', 'to_be_reviewed')
           .order('created_at', { ascending: false });
 
@@ -66,8 +70,9 @@ export function AIQuoteAgentTabs() {
           term_length: quote.term_length || '12 months',
           close_date: quote.close_date || new Date().toISOString(),
           created_at: quote.created_at || new Date().toISOString(),
-          status: 'pending', // All draft quotes awaiting review
+          status: 'pending', // All quotes awaiting review
           creationStatus: quote.creation_status || 'to_be_reviewed',
+          account_executive_name: quote.account_executives?.name ?? null,
         }));
 
         setPendingQuotes(convertedQuotes);
@@ -89,9 +94,12 @@ export function AIQuoteAgentTabs() {
           companies (
             id,
             name
+          ),
+          account_executives (
+            id,
+            name
           )
         `)
-        .eq('status', 'draft')
         .eq('creation_status', 'to_be_reviewed')
         .order('created_at', { ascending: false });
 
@@ -113,6 +121,7 @@ export function AIQuoteAgentTabs() {
         created_at: quote.created_at || new Date().toISOString(),
         status: 'pending',
         creationStatus: quote.creation_status || 'to_be_reviewed',
+        account_executive_name: quote.account_executives?.name ?? null,
       }));
 
       setPendingQuotes(convertedQuotes);
@@ -174,7 +183,7 @@ export function AIQuoteAgentTabs() {
     <div className="w-full max-w-7xl mx-auto px-4 py-8">
       {/* Header Section */}
       <div className="mb-8">
-        <h1 className="text-3xl font-semibold text-foreground mb-2">AI Quote Generation Agent</h1>
+        <h1 className="text-3xl font-semibold text-foreground mb-2">Quote Generation Agent</h1>
         <p className="text-muted-foreground">Create and manage quotes using natural language</p>
       </div>
 
@@ -197,7 +206,7 @@ export function AIQuoteAgentTabs() {
             className="flex items-center justify-center gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm transition-all"
           >
             <ClipboardList className="h-4 w-4" />
-            <span className="font-medium">Review Queue</span>
+            <span className="font-medium">Review Quotes</span>
             {pendingCount > 0 && (
               <span className="ml-1 min-w-[20px] h-5 px-1.5 flex items-center justify-center text-xs font-medium bg-warning/10 text-warning rounded-full">
                 {pendingCount}

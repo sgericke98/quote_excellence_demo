@@ -3,7 +3,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { CheckCircle2, AlertCircle, XCircle, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import type { QuoteStatus } from "@/components/QuoteCard";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, type MouseEvent } from "react";
 import { ValidationService } from "@/lib/validation-service";
 import { SupabaseService } from "@/lib/supabase-service";
 import { getCachedData, setCachedData, getQuoteValidationsCacheKey } from "@/lib/cache-utils";
@@ -18,6 +18,7 @@ interface Quote {
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
   validationsPassed: number;
   totalValidations: number;
+  approvedByDealDesk: boolean;
 }
 
 interface QuoteTableProps {
@@ -25,6 +26,7 @@ interface QuoteTableProps {
   onQuoteClick: (quote: Quote) => void;
   sortBy?: string;
   onSort?: (field: string) => void;
+  onApproveQuote?: (quoteId: string) => Promise<void> | void;
 }
 
 const statusConfig = {
@@ -65,10 +67,11 @@ const creationStatusConfig: Record<Quote['creationStatus'], { label: string; bad
   }
 };
 
-export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: QuoteTableProps) => {
+export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onApproveQuote }: QuoteTableProps) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [dynamicValidationData, setDynamicValidationData] = useState<Record<string, { status: QuoteStatus; passed: number; total: number }>>({});
   const [isCalculatingValidations, setIsCalculatingValidations] = useState(false);
+  const [approvingQuoteId, setApprovingQuoteId] = useState<string | null>(null);
 
   // Calculate real validation data for all quotes
   useEffect(() => {
@@ -169,6 +172,24 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: Qu
     }
   };
   
+  const handleApproveClick = async (event: MouseEvent<HTMLButtonElement>, quoteId: string) => {
+    event.stopPropagation();
+
+    if (!onApproveQuote) {
+      return;
+    }
+
+    setApprovingQuoteId(quoteId);
+
+    try {
+      await onApproveQuote(quoteId);
+    } catch (error) {
+      console.error(`Error approving quote ${quoteId}:`, error);
+    } finally {
+      setApprovingQuoteId(null);
+    }
+  };
+  
   return (
     <>
       {/* Full-page loader for validations */}
@@ -260,6 +281,15 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: Qu
               <th className="px-4 py-3 text-sm font-semibold text-center">
                 Validations
               </th>
+              <th 
+                className={`px-4 py-3 text-sm font-semibold text-right ${onSort ? 'cursor-pointer hover:bg-accent/50 transition-colors' : ''}`}
+                onClick={() => onSort && handleSort('creationStatus')}
+              >
+                <div className="flex items-center justify-end gap-2">
+                  Approved by Deal Desk
+                  {getSortIcon('creationStatus')}
+                </div>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -271,7 +301,8 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: Qu
                 badgeClass: "bg-gray-100 text-gray-800 border-gray-200",
               };
               const Icon = config.icon;
-              const creationConfig = creationStatusConfig[quote.creationStatus] ?? creationStatusConfig.approved;
+              const creationConfig = creationStatusConfig[quote.creationStatus] ?? creationStatusConfig.to_be_reviewed;
+              const isApprovedByDealDesk = quote.approvedByDealDesk;
               
               return (
                 <tr
@@ -294,6 +325,28 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort }: Qu
                     <span className={dynamicData.passed === dynamicData.total ? "text-success" : "text-muted-foreground"}>
                       {dynamicData.passed}/{dynamicData.total}
                     </span>
+                  </td>
+                  <td className="px-4 py-3 text-sm text-right">
+                    {isApprovedByDealDesk ? (
+                      <Badge className="bg-success/20 text-success border-success/30 inline-flex items-center justify-center gap-1 ml-auto">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Approved
+                      </Badge>
+                    ) : onApproveQuote ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8"
+                        disabled={approvingQuoteId === quote.id}
+                        onClick={(event) => handleApproveClick(event, quote.id)}
+                      >
+                        {approvingQuoteId === quote.id ? 'Approving...' : 'Approve'}
+                      </Button>
+                    ) : (
+                      <Badge className={`${creationConfig.badgeClass} inline-flex items-center justify-center gap-1 ml-auto`}>
+                        {creationConfig.label}
+                      </Badge>
+                    )}
                   </td>
                 </tr>
               );

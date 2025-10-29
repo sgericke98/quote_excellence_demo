@@ -20,6 +20,7 @@ interface PendingQuote {
   created_at: string;
   status: 'pending' | 'approved' | 'rejected';
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
+  account_executive_name?: string | null;
 }
 
 interface PendingQuotesListProps {
@@ -101,7 +102,7 @@ export function PendingQuotesList({ quotes, onApprove, onReject }: PendingQuotes
     return {
       id: quote.id,
       accountName: quote.company_name,
-      accountExecutive: 'AI Agent', // AI-generated quotes don't have an AE
+      accountExecutive: quote.account_executive_name ?? 'Not defined',
       opportunityType: quote.opportunity_type,
       totalValue: formatCurrency(quote.total_value),
       status: 'flag-review' as const, // Draft quotes are flagged for review

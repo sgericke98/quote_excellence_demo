@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { RuleAuthoringAgent } from "@/lib/rule-authoring-agent";
 import { SupabaseService } from "@/lib/supabase-service";
 import { ValidationService } from "@/lib/validation-service";
@@ -37,4 +39,13 @@ export async function approveRule(ruleId: string, updatedBy?: string) {
       metadata: updated.metadata ? JSON.parse(JSON.stringify(updated.metadata)) : null,
     },
   };
+}
+
+export async function deleteRule(ruleId: string) {
+  await SupabaseService.deleteValidationRule(ruleId);
+  await ValidationService.clearRuleCache();
+  revalidatePath("/rule-authoring");
+  revalidatePath("/quotes");
+
+  return { success: true };
 }

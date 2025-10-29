@@ -30,6 +30,27 @@ export default function QuotesPage() {
     fetchData();
   }, []);
 
+  const handleApproveQuote = async (quoteId: string) => {
+    try {
+      await SupabaseService.approveQuoteByDealDesk(quoteId);
+
+      setAllQuotes(prevQuotes =>
+        prevQuotes.map(quote =>
+          quote.id === quoteId
+            ? {
+                ...quote,
+                creationStatus: 'approved',
+                status: quote.status === 'auto-accept' ? quote.status : 'auto-accept',
+                approvedByDealDesk: true
+              }
+            : quote
+        )
+      );
+    } catch (error) {
+      console.error('Error approving quote:', error);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -50,6 +71,7 @@ export default function QuotesPage() {
     <div className="flex-1">
       <QuoteDashboard 
         allQuotes={allQuotes}
+        onApproveQuote={handleApproveQuote}
       />
     </div>
   );

@@ -35,6 +35,7 @@ export interface QuoteData {
   creationStatus: Database['public']['Enums']['quote_creation_status'];
   validationsPassed: number;
   totalValidations: number;
+  approvedByDealDesk: boolean;
 }
 
 export class SupabaseService {
@@ -51,14 +52,14 @@ export class SupabaseService {
           total_value,
           status,
           creation_status,
+          approved_by_deal_desk,
           validations_passed,
           total_validations,
           companies(name),
           account_executives(name)
         `)
         .order('created_at', { ascending: false })
-        .neq('status', 'draft')
-        .eq('creation_status', 'approved'); // Exclude draft quotes from main quotes page and only include quotes approved for Salesforce
+        .neq('status', 'draft');
 
       console.log('🔍 SupabaseService - Raw query result:', { data: data?.length, error });
 
@@ -82,9 +83,10 @@ export class SupabaseService {
         opportunityType: quote.opportunity_type || 'Unknown',
         totalValue: quote.total_value || '0',
         status: quote.status as 'auto-accept' | 'auto-fail' | 'flag-review',
-        creationStatus: quote.creation_status ?? 'approved',
+        creationStatus: quote.creation_status ?? 'to_be_reviewed',
         validationsPassed: quote.validations_passed || 0,
         totalValidations: quote.total_validations || 0,
+        approvedByDealDesk: quote.approved_by_deal_desk ?? false,
       }));
 
       console.log(`🔍 SupabaseService - Returning ${transformedQuotes.length} transformed quotes`);
@@ -114,6 +116,7 @@ export class SupabaseService {
         total_value,
         status,
         creation_status,
+        approved_by_deal_desk,
         validations_passed,
         total_validations,
         companies(name),
@@ -121,8 +124,7 @@ export class SupabaseService {
       `)
       .range(offset, offset + limit - 1)
       .order('created_at', { ascending: false })
-      .neq('status', 'draft')
-      .eq('creation_status', 'approved'); // Exclude draft quotes from main quotes page and only include quotes approved for Salesforce
+      .neq('status', 'draft');
 
     // Apply status filter if provided
     if (statusFilter) {
@@ -143,9 +145,10 @@ export class SupabaseService {
       opportunityType: quote.opportunity_type,
       totalValue: `$${quote.total_value?.toLocaleString() || '0'}`,
       status: quote.status,
-      creationStatus: quote.creation_status ?? 'approved',
+      creationStatus: quote.creation_status ?? 'to_be_reviewed',
       validationsPassed: quote.validations_passed || 0,
-      totalValidations: quote.total_validations || 0
+      totalValidations: quote.total_validations || 0,
+      approvedByDealDesk: quote.approved_by_deal_desk ?? false,
     })) || [];
   }
 
@@ -171,6 +174,7 @@ export class SupabaseService {
             total_value,
             status,
             creation_status,
+            approved_by_deal_desk,
             validations_passed,
             total_validations,
             companies(name),
@@ -178,8 +182,7 @@ export class SupabaseService {
           `)
           .range(offset, offset + batchSize - 1)
           .order('created_at', { ascending: false })
-          .neq('status', 'draft')
-          .eq('creation_status', 'approved'); // Exclude draft quotes from main quotes page and only include quotes approved for Salesforce
+          .neq('status', 'draft');
 
         if (error) {
           console.error('Error fetching quotes batch:', error);
@@ -196,9 +199,10 @@ export class SupabaseService {
             opportunityType: quote.opportunity_type,
             totalValue: `$${quote.total_value?.toLocaleString() || '0'}`,
             status: quote.status,
-            creationStatus: quote.creation_status ?? 'approved',
+            creationStatus: quote.creation_status ?? 'to_be_reviewed',
             validationsPassed: quote.validations_passed || 0,
-            totalValidations: quote.total_validations || 0
+          totalValidations: quote.total_validations || 0,
+          approvedByDealDesk: quote.approved_by_deal_desk ?? false,
           }));
 
           allQuotes.push(...batchQuotes);
@@ -241,6 +245,7 @@ export class SupabaseService {
         total_value,
         status,
         creation_status,
+        approved_by_deal_desk,
         validations_passed,
         total_validations,
         companies(name),
@@ -263,9 +268,10 @@ export class SupabaseService {
       opportunityType: quote.opportunity_type,
       totalValue: `$${quote.total_value?.toLocaleString() || '0'}`,
       status: quote.status,
-      creationStatus: quote.creation_status ?? 'approved',
+      creationStatus: quote.creation_status ?? 'to_be_reviewed',
       validationsPassed: quote.validations_passed || 0,
-      totalValidations: quote.total_validations || 0
+      totalValidations: quote.total_validations || 0,
+      approvedByDealDesk: quote.approved_by_deal_desk ?? false,
     })) || [];
   }
 
@@ -685,6 +691,35 @@ export class SupabaseService {
     }
 
     return data || [];
+  }
+
+  static async deleteValidationRule(id: string): Promise<void> {
+    const { error } = await supabase
+      .from('validation_rules')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.error('Error deleting validation rule:', error);
+      throw error;
+    }
+  }
+
+  static async approveQuoteByDealDesk(quoteId: string): Promise<void> {
+    const { error } = await supabase
+      .from('quotes')
+      .update({
+        creation_status: 'approved',
+        status: 'auto-accept',
+        approved_by_deal_desk: true,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', quoteId);
+
+    if (error) {
+      console.error('Error approving quote by Deal Desk:', error);
+      throw error;
+    }
   }
 
   // Update quote status based on validation results

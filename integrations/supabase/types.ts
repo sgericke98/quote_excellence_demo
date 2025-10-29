@@ -193,6 +193,7 @@ export type Database = {
           master_terms: string | null
           net_price: number | null
           opportunity_type: Database["public"]["Enums"]["opportunity_type"]
+          approved_by_deal_desk: boolean
           price_book: string | null
           primary_sku: string | null
           probability: number | null
@@ -248,6 +249,7 @@ export type Database = {
           unit_of_measure?: string | null
           updated_at?: string | null
           validations_passed?: number | null
+          approved_by_deal_desk?: boolean
         }
         Update: {
           ai_chain_of_thought?: Json | null
@@ -286,6 +288,7 @@ export type Database = {
           unit_of_measure?: string | null
           updated_at?: string | null
           validations_passed?: number | null
+          approved_by_deal_desk?: boolean
         }
         Relationships: [
           {

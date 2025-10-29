@@ -24,14 +24,17 @@ interface Quote {
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
   validationsPassed: number;
   totalValidations: number;
+  approvedByDealDesk: boolean;
 }
 
 interface QuoteDashboardProps {
   allQuotes: Quote[];
+  onApproveQuote?: (quoteId: string) => Promise<void> | void;
 }
 
 export function QuoteDashboard({ 
-  allQuotes
+  allQuotes,
+  onApproveQuote
 }: QuoteDashboardProps) {
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -129,7 +132,8 @@ export function QuoteDashboard({
         quote.accountExecutive.toLowerCase().includes(searchTerm.toLowerCase()) ||
         quote.opportunityType.toLowerCase().includes(searchTerm.toLowerCase()) ||
         quote.totalValue.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        quote.creationStatus.toLowerCase().includes(searchTerm.toLowerCase());
+        quote.creationStatus.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (quote.approvedByDealDesk ? 'approved' : 'not approved').includes(searchTerm.toLowerCase());
 
       const matchesStatus = statusFilter === "all" || quote.status === statusFilter;
       const matchesOpportunityType = opportunityTypeFilter === "all" || quote.opportunityType === opportunityTypeFilter;
@@ -370,6 +374,7 @@ export function QuoteDashboard({
           onQuoteClick={setSelectedQuote}
           sortBy={sortBy}
           onSort={setSortBy}
+          onApproveQuote={onApproveQuote}
         />
 
         {filteredQuotes.length === 0 && hasActiveFilters && (

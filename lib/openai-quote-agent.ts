@@ -389,6 +389,27 @@ Always use the exact company IDs from the MCP context when available. If a compa
 
       const normalizedProbability = this.normalizeProbability(parsedData.probability);
       parsedData.probability = normalizedProbability;
+
+      const explicitDiscount = this.extractExplicitDiscount(input);
+      if (explicitDiscount !== null) {
+        const boundedDiscount = Math.max(0, Math.min(100, explicitDiscount));
+        parsedData.discount_percentage = boundedDiscount;
+
+        if (parsedData.confidence_scores && typeof parsedData.confidence_scores === "object") {
+          parsedData.confidence_scores.discount_percentage = 1;
+        }
+
+        this.applyDiscountToPricing(parsedData, boundedDiscount);
+
+        if (parsedData.chain_of_thought) {
+          parsedData.chain_of_thought.push({
+            step: parsedData.chain_of_thought.length + 1,
+            action: "Applied user-requested discount",
+            result: `Using explicit discount of ${boundedDiscount}% provided in the request.`,
+            timestamp: new Date().toISOString()
+          });
+        }
+      }
       
       // Step 3: Get pricing recommendations from MCP server if company and product are identified
       if (parsedData.company_id && parsedData.product_family) {
@@ -400,7 +421,9 @@ Always use the exact company IDs from the MCP context when available. If a compa
             parsedData.chain_of_thought.push({
               step: parsedData.chain_of_thought.length + 1,
               action: "Applied MCP pricing intelligence",
-              result: `Suggested discount: ${pricingRec.suggestedDiscount}% (${pricingRec.reasoning})`,
+              result: explicitDiscount !== null
+                ? `Suggested discount: ${pricingRec.suggestedDiscount}% (${pricingRec.reasoning}). User-specified discount of ${Math.max(0, Math.min(100, explicitDiscount))}% remains applied.`
+                : `Suggested discount: ${pricingRec.suggestedDiscount}% (${pricingRec.reasoning})`,
               timestamp: new Date().toISOString()
             });
           }
@@ -823,6 +846,72 @@ Always use the exact company IDs from the MCP context when available. If a compa
       .join(' ');
 
     return { productFamily: capitalized };
+  }
+
+  private static extractExplicitDiscount(text: string): number | null {
+    if (typeof text !== "string") {
+      return null;
+    }
+
+    const patterns = [
+      /discount(?:\s+rate)?(?:\s+of)?\s+(\d+(?:\.\d+)?)\s*%/i,
+      /(\d+(?:\.\d+)?)\s*%\s*(?:discount|off)/i,
+      /(\d+(?:\.\d+)?)\s*(?:percent|percentage)\s+discount/i
+    ];
+
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      if (match) {
+        const value = Number(match[1]);
+        if (!Number.isNaN(value)) {
+          return value;
+        }
+      }
+    }
+
+    const lowered = text.toLowerCase();
+    const keywordIndex = lowered.indexOf("discount");
+    if (keywordIndex >= 0) {
+      const windowStart = Math.max(0, keywordIndex - 40);
+      const windowEnd = Math.min(text.length, keywordIndex + 40);
+      const windowText = text.slice(windowStart, windowEnd);
+      const fallbackMatch = windowText.match(/(\d+(?:\.\d+)?)\s*%/);
+      if (fallbackMatch) {
+        const fallbackValue = Number(fallbackMatch[1]);
+        if (!Number.isNaN(fallbackValue)) {
+          return fallbackValue;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private static applyDiscountToPricing(parsedData: any, discountPercentage: number): void {
+    const listPrice = typeof parsedData.list_price === "number" && Number.isFinite(parsedData.list_price)
+      ? parsedData.list_price
+      : null;
+    const quantity = typeof parsedData.quantity === "number" && Number.isFinite(parsedData.quantity)
+      ? parsedData.quantity
+      : null;
+
+    if (listPrice !== null) {
+      const effectiveQuantity = quantity && quantity > 0 ? quantity : 1;
+      const netPrice = listPrice * effectiveQuantity * (1 - discountPercentage / 100);
+      const roundedNetPrice = Math.round(netPrice * 100) / 100;
+      parsedData.net_price = roundedNetPrice;
+      parsedData.total_value = roundedNetPrice;
+      return;
+    }
+
+    if (typeof parsedData.net_price === "number" && Number.isFinite(parsedData.net_price)) {
+      parsedData.total_value = parsedData.net_price;
+      return;
+    }
+
+    if (typeof parsedData.total_value === "number" && Number.isFinite(parsedData.total_value)) {
+      parsedData.net_price = parsedData.total_value;
+    }
   }
 
   private static sanitizeDate(value: unknown): string | null {

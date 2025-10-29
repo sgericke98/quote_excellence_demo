@@ -162,7 +162,7 @@ export async function POST(request: NextRequest) {
       opportunity_type,
       total_value,
       status,
-      creation_status: 'approved',
+      creation_status: 'to_be_reviewed',
       // Optional fields from request body
       account_executive_id: body.account_executive_id || null,
       company_id: body.company_id || null,

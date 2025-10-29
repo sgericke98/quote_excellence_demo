@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition, useEffect, useCallback, type ReactNode } from "react";
 import {
   Sparkles,
   Loader2,
@@ -8,6 +8,7 @@ import {
   XCircle,
   AlertCircle,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,9 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/components/ui/use-toast";
 import type { Database } from "@/integrations/supabase/types";
 import type { RuleConfig } from "@/lib/validation-service";
-import { authorRule, approveRule } from "./actions";
+import { authorRule, approveRule, deleteRule } from "./actions";
+import { SupabaseService } from "@/lib/supabase-service";
+import { clearValidationCache } from "@/lib/cache-utils";
 import { cn } from "@/lib/utils";
 
 type ValidationRuleStatus = Database["public"]["Enums"]["validation_rule_status"];
@@ -420,9 +423,66 @@ export default function RuleAuthoringPage() {
   const [instruction, setInstruction] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [generatedRules, setGeneratedRules] = useState<GeneratedRule[]>([]);
+  const [activeRules, setActiveRules] = useState<GeneratedRule[]>([]);
+  const [activeRulesLoading, setActiveRulesLoading] = useState(false);
+  const [activeRulesError, setActiveRulesError] = useState<string | null>(null);
+  const [rulesTab, setRulesTab] = useState<"generated" | "active">("generated");
   const [approvingRuleId, setApprovingRuleId] = useState<string | null>(null);
   const [isApproving, startApprove] = useTransition();
+  const [deletingRuleId, setDeletingRuleId] = useState<string | null>(null);
+  const [isDeleting, startDelete] = useTransition();
   const { toast } = useToast();
+
+  const fetchActiveRules = useCallback(async () => {
+    setActiveRulesLoading(true);
+    try {
+      const data = await SupabaseService.getActiveValidationRules();
+
+      const mapped = data.reduce<GeneratedRule[]>((acc, rule) => {
+        const metadata = (rule.metadata ?? null) as Record<string, unknown> | null;
+        const ruleConfig = rule.rule_config as RuleConfig | null;
+
+        if (!ruleConfig || typeof ruleConfig !== "object" || typeof ruleConfig.check !== "string") {
+          return acc;
+        }
+
+        const severity = typeof metadata?.severity === "string" ? metadata.severity : undefined;
+        const rawConfig = rule.rule_config;
+        const normalizedRaw =
+          rawConfig && typeof rawConfig === "object"
+            ? (rawConfig as Record<string, unknown>)
+            : {};
+
+        acc.push({
+          id: rule.id,
+          name: rule.name ?? "Untitled Rule",
+          description: rule.description,
+          category: rule.validation_categories?.name ?? "Uncategorized",
+          status: rule.status as ValidationRuleStatus,
+          severity,
+          metadata,
+          config: ruleConfig,
+          ruleType: ruleConfig.check,
+          raw: normalizedRaw,
+          created: false,
+        });
+
+        return acc;
+      }, []);
+
+      setActiveRules(mapped);
+      setActiveRulesError(null);
+    } catch (error) {
+      console.error("Error fetching active validation rules:", error);
+      setActiveRulesError(error instanceof Error ? error.message : "Failed to load active rules.");
+    } finally {
+      setActiveRulesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchActiveRules();
+  }, [fetchActiveRules]);
 
   const handleSubmit = async (activate: boolean) => {
     if (!instruction.trim()) {
@@ -496,6 +556,7 @@ export default function RuleAuthoringPage() {
             };
           })
         );
+        await fetchActiveRules();
         toast({
           title: "Rule activated",
           description: "The rule is now live and will be applied during validation.",
@@ -510,6 +571,139 @@ export default function RuleAuthoringPage() {
         setApprovingRuleId(null);
       }
     });
+  };
+
+  const handleDeleteRule = (ruleId: string) => {
+    if (typeof window !== "undefined") {
+      const confirmed = window.confirm(
+        "Delete this validation rule? This action cannot be undone."
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    setDeletingRuleId(ruleId);
+    startDelete(async () => {
+      try {
+        await deleteRule(ruleId);
+        setGeneratedRules((prev) => prev.filter((item) => item.id !== ruleId));
+        setActiveRules((prev) => prev.filter((item) => item.id !== ruleId));
+        if (typeof window !== "undefined") {
+          clearValidationCache();
+        }
+        toast({
+          title: "Rule deleted",
+          description: "The validation rule has been removed.",
+        });
+        await fetchActiveRules();
+      } catch (error) {
+        toast({
+          title: "Failed to delete rule",
+          description: error instanceof Error ? error.message : "Unknown error",
+          variant: "destructive",
+        });
+      } finally {
+        setDeletingRuleId(null);
+      }
+    });
+  };
+
+  const renderRuleCard = (rule: GeneratedRule) => {
+    const statusMeta = statusConfig[rule.status];
+    const StatusIcon = statusMeta.icon;
+    const severityBadgeClass = rule.severity
+      ? severityStyles[rule.severity.toLowerCase()] ?? "bg-purple-100 text-purple-800 border-purple-200"
+      : null;
+
+    return (
+      <Card key={rule.id} className="border shadow-sm">
+        <CardHeader className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <CardTitle className="text-xl flex items-center gap-2">
+                {rule.name}
+                <Badge className={cn("border", statusMeta.badge)}>
+                  <StatusIcon className="h-3.5 w-3.5 mr-1" />
+                  {statusMeta.label}
+                </Badge>
+                {rule.ruleType && (
+                  <Badge variant="outline" className="uppercase text-xs">
+                    {ruleTypeLabels[rule.ruleType]}
+                  </Badge>
+                )}
+                {rule.created && (
+                  <Badge className="bg-sky-100 text-sky-800 border-sky-200">New</Badge>
+                )}
+                {!rule.created && rule.status === "draft" && (
+                  <Badge variant="outline" className="text-xs">
+                    Updated
+                  </Badge>
+                )}
+                {severityBadgeClass && (
+                  <Badge className={cn("border", severityBadgeClass)}>Severity: {rule.severity}</Badge>
+                )}
+              </CardTitle>
+              <Badge variant="secondary">Category: {rule.category}</Badge>
+            </div>
+            {rule.status === "draft" && (
+              <Button
+                size="sm"
+                className="gap-2"
+                disabled={isApproving || approvingRuleId === rule.id}
+                onClick={() => handleApproveRule(rule.id)}
+              >
+                {isApproving && approvingRuleId === rule.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                Approve & Activate
+              </Button>
+            )}
+            <Button
+              variant="destructive"
+              size="sm"
+              className="gap-2"
+              disabled={isDeleting || deletingRuleId === rule.id}
+              onClick={() => handleDeleteRule(rule.id)}
+            >
+              {isDeleting && deletingRuleId === rule.id ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              Delete
+            </Button>
+          </div>
+          {rule.description && (
+            <p className="text-sm text-muted-foreground max-w-3xl">{rule.description}</p>
+          )}
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Tabs defaultValue="config">
+            <TabsList>
+              <TabsTrigger value="config">Summary</TabsTrigger>
+              <TabsTrigger value="metadata">Metadata</TabsTrigger>
+              <TabsTrigger value="raw">Raw Output</TabsTrigger>
+            </TabsList>
+            <TabsContent value="config" className="pt-4">
+              <ConfigDetails config={rule.config} />
+            </TabsContent>
+            <TabsContent value="metadata" className="pt-4">
+              <MetadataViewer metadata={rule.metadata} />
+            </TabsContent>
+            <TabsContent value="raw" className="pt-4">
+              <ScrollArea className="max-h-80">
+                <pre className="bg-muted rounded-md p-4 text-sm whitespace-pre-wrap break-words border">
+                  {JSON.stringify(rule.raw, null, 2)}
+                </pre>
+              </ScrollArea>
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
+    );
   };
 
   return (
@@ -562,106 +756,89 @@ export default function RuleAuthoringPage() {
         <Separator />
 
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-2xl font-semibold">Generated rules</h2>
-            {generatedRules.length > 0 && (
-              <Badge variant="outline" className="bg-primary/10 border-primary/30">
-                {generatedRules.length} total
-              </Badge>
-            )}
-          </div>
+          <Tabs
+            value={rulesTab}
+            onValueChange={(value) => setRulesTab(value as "generated" | "active")}
+            className="w-full"
+          >
+            <TabsList className="w-full sm:w-auto bg-muted/50 p-1">
+              <TabsTrigger value="generated" className="flex items-center gap-2">
+                AI Generated Rules
+                {generatedRules.length > 0 && (
+                  <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">
+                    {generatedRules.length}
+                  </Badge>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="active" className="flex items-center gap-2">
+                Active Rules
+                {!activeRulesLoading && activeRules.length > 0 && (
+                  <Badge variant="secondary" className="bg-emerald-100 text-emerald-800 border-emerald-200">
+                    {activeRules.length}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            </TabsList>
 
-          {generatedRules.length === 0 ? (
-            <Card className="border-dashed">
-              <CardContent className="py-10 text-center text-muted-foreground">
-                No generated rules yet. Use the form above to create your first rule.
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="space-y-4">
-              {generatedRules.map((rule) => {
-                const StatusIcon = statusConfig[rule.status].icon;
-                const tone = statusConfig[rule.status].tone;
-                const severityBadgeClass = rule.severity
-                  ? severityStyles[rule.severity.toLowerCase()] ?? "bg-purple-100 text-purple-800 border-purple-200"
-                  : null;
+            <TabsContent value="generated" className="pt-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-2xl font-semibold">AI Generated Rules</h2>
+                {generatedRules.length > 0 && (
+                  <Badge variant="outline" className="bg-primary/10 border-primary/30">
+                    {generatedRules.length} total
+                  </Badge>
+                )}
+              </div>
 
-                return (
-                  <Card key={rule.id} className="border shadow-sm">
-                    <CardHeader className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <CardTitle className="text-xl flex items-center gap-2">
-                            {rule.name}
-                            <Badge className={cn("border", statusConfig[rule.status].badge)}>
-                              <StatusIcon className="h-3.5 w-3.5 mr-1" />
-                              {statusConfig[rule.status].label}
-                            </Badge>
-                            {rule.ruleType && (
-                              <Badge variant="outline" className="uppercase text-xs">
-                                {ruleTypeLabels[rule.ruleType]}
-                              </Badge>
-                            )}
-                            {rule.created ? (
-                              <Badge className="bg-sky-100 text-sky-800 border-sky-200">New</Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-xs">
-                                Updated
-                              </Badge>
-                            )}
-                            {severityBadgeClass && (
-                              <Badge className={cn("border", severityBadgeClass)}>Severity: {rule.severity}</Badge>
-                            )}
-                          </CardTitle>
-                          <Badge variant="secondary">Category: {rule.category}</Badge>
-                        </div>
-                        {rule.status === "draft" && (
-                          <Button
-                            size="sm"
-                            className="gap-2"
-                            disabled={isApproving || approvingRuleId === rule.id}
-                            onClick={() => handleApproveRule(rule.id)}
-                          >
-                            {isApproving && approvingRuleId === rule.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-4 w-4" />
-                            )}
-                            Approve & Activate
-                          </Button>
-                        )}
-                      </div>
-                      {rule.description && (
-                        <p className="text-sm text-muted-foreground max-w-3xl">{rule.description}</p>
-                      )}
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <Tabs defaultValue="config">
-                        <TabsList>
-                          <TabsTrigger value="config">Summary</TabsTrigger>
-                          <TabsTrigger value="metadata">Metadata</TabsTrigger>
-                          <TabsTrigger value="raw">Raw Output</TabsTrigger>
-                        </TabsList>
-                        <TabsContent value="config" className="pt-4">
-                          <ConfigDetails config={rule.config} />
-                        </TabsContent>
-                        <TabsContent value="metadata" className="pt-4">
-                          <MetadataViewer metadata={rule.metadata} />
-                        </TabsContent>
-                        <TabsContent value="raw" className="pt-4">
-                          <ScrollArea className="max-h-80">
-                            <pre className="bg-muted rounded-md p-4 text-sm whitespace-pre-wrap break-words border">
-                              {JSON.stringify(rule.raw, null, 2)}
-                            </pre>
-                          </ScrollArea>
-                        </TabsContent>
-                      </Tabs>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
+              {generatedRules.length === 0 ? (
+                <Card className="border-dashed">
+                  <CardContent className="py-10 text-center text-muted-foreground">
+                    No generated rules yet. Use the form above to create your first rule.
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="space-y-4">
+                  {generatedRules.map(renderRuleCard)}
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="active" className="pt-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-2xl font-semibold">Active Rules</h2>
+                {!activeRulesLoading && activeRules.length > 0 && (
+                  <Badge variant="outline" className="bg-emerald-100 text-emerald-800 border-emerald-200">
+                    {activeRules.length} live
+                  </Badge>
+                )}
+              </div>
+
+              {activeRulesLoading ? (
+                <Card className="border-dashed">
+                  <CardContent className="py-10 text-center text-muted-foreground flex flex-col items-center gap-3">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Loading active rules...</span>
+                  </CardContent>
+                </Card>
+              ) : activeRulesError ? (
+                <Card className="border-destructive/40">
+                  <CardContent className="py-10 text-center text-destructive">
+                    {activeRulesError}
+                  </CardContent>
+                </Card>
+              ) : activeRules.length === 0 ? (
+                <Card className="border-dashed">
+                  <CardContent className="py-10 text-center text-muted-foreground">
+                    No active rules found. Activate a rule to see it here.
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="space-y-4">
+                  {activeRules.map(renderRuleCard)}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
     </div>

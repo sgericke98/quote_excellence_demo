@@ -73,7 +73,7 @@ export function Sidebar() {
               <LogoIcon />
             </div>
             <div>
-              <h1 className="text-lg font-semibold">Quote Agent</h1>
+              <h1 className="text-lg font-semibold">Quote Manager</h1>
               <p className="text-xs text-muted-foreground">Quote Excellence</p>
             </div>
           </div>

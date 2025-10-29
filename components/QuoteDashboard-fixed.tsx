@@ -23,6 +23,7 @@ interface Quote {
   creationStatus: 'approved' | 'to_be_reviewed' | 'discarded';
   validationsPassed: number;
   totalValidations: number;
+  approvedByDealDesk: boolean;
 }
 
 interface QuoteDashboardProps {
