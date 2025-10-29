@@ -1,6 +1,6 @@
 import { SupabaseService } from "./supabase-service";
 
-type ValidationStatus = "passed" | "failed" | "warning";
+export type ValidationStatus = "passed" | "failed" | "warning";
 
 export interface ValidationCheck {
   name: string;
@@ -1026,10 +1026,17 @@ export class ValidationService {
   }
 
   private static ensureString(value: unknown, context: string): string {
-    if (typeof value !== "string" || value.length === 0) {
-      throw new Error(`${context} must be a non-empty string`);
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
     }
-    return value;
+    if (value != null) {
+      const converted = String(value).trim();
+      if (converted.length > 0) {
+        console.warn(`${context} expected string, coerced value '${value}' to '${converted}'.`);
+        return converted;
+      }
+    }
+    throw new Error(`${context} must be a non-empty string`);
   }
 
   private static ensureOptionalString(value: unknown, context: string): string | undefined {
@@ -1090,10 +1097,28 @@ export class ValidationService {
   }
 
   private static ensureValidationStatus(value: unknown, context: string): ValidationStatus {
+    if (typeof value === "string") {
+      const normalized = value.trim().toLowerCase();
+      if (["passed", "pass", "success", "ok", "acceptable"].includes(normalized)) {
+        return "passed";
+      }
+      if (["failed", "fail", "error", "critical", "block", "invalid"].includes(normalized)) {
+        return "failed";
+      }
+      if (["warning", "warn", "caution", "attention", "review", "needs_review", "flag"].includes(normalized)) {
+        return "warning";
+      }
+
+      console.warn(`Unknown validation status '${value}' for ${context}, defaulting to 'warning'.`);
+      return "warning";
+    }
+
     if (value === "passed" || value === "failed" || value === "warning") {
       return value;
     }
-    throw new Error(`${context} must be one of 'passed', 'failed', or 'warning'`);
+
+    console.warn(`Non-string validation status for ${context}, defaulting to 'warning'.`, value);
+    return "warning";
   }
 
   private static ensureOptionalStringLiteral<T extends string>(

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import {
   FileText,
   PlusCircle,
+  Sparkles,
   ChevronLeft,
   ChevronRight,
   Shield
@@ -24,6 +25,11 @@ const navigation = [
     name: "AI Quote Generation Agent",
     href: "/new-quote",
     icon: PlusCircle,
+  },
+  {
+    name: "Rule Authoring Agent",
+    href: "/rule-authoring",
+    icon: Sparkles,
   },
 ];
 

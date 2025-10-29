@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js';
 import { supabaseClient } from './supabase-client';
 import type { Database, Json } from '@/integrations/supabase/types';
 
@@ -10,6 +11,19 @@ type ValidationRuleRow = Database['public']['Tables']['validation_rules']['Row']
 type ValidationRuleInsert = Database['public']['Tables']['validation_rules']['Insert'];
 type ValidationCategoryRow = Database['public']['Tables']['validation_categories']['Row'];
 type ValidationRuleStatus = Database['public']['Enums']['validation_rule_status'];
+
+const getServerSupabase = () => {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+  if (!url || !key) {
+    throw new Error('Supabase environment variables are not configured');
+  }
+
+  return createClient<Database>(url, key);
+};
+
+const supabase = typeof window === 'undefined' ? getServerSupabase() : supabaseClient;
 
 export interface QuoteData {
   id: string;
@@ -29,7 +43,7 @@ export class SupabaseService {
     try {
       console.log('🔍 SupabaseService - getAllQuotesServerSide called');
       
-      const { data, error } = await supabaseClient
+      const { data, error } = await supabase
         .from('quotes')
         .select(`
           id,
@@ -92,7 +106,7 @@ export class SupabaseService {
       return [];
     }
 
-    let query = supabaseClient
+    let query = supabase
       .from('quotes')
       .select(`
         id,
@@ -149,7 +163,7 @@ export class SupabaseService {
 
     while (hasMoreData) {
       try {
-        const { data, error } = await supabaseClient
+        const { data, error } = await supabase
           .from('quotes')
           .select(`
             id,
@@ -219,7 +233,7 @@ export class SupabaseService {
       return [];
     }
 
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('quotes')
       .select(`
         id,
@@ -262,7 +276,7 @@ export class SupabaseService {
       return null;
     }
 
-    const { data, error } = await supabaseClient.rpc('get_quote_statistics');
+    const { data, error } = await supabase.rpc('get_quote_statistics');
 
     if (error) {
       console.error('Error fetching quote statistics:', error);
@@ -274,7 +288,7 @@ export class SupabaseService {
 
   // Get quotes by account executive
   static async getQuotesByAccountExecutive(): Promise<QuoteByAE[]> {
-    const { data, error } = await supabaseClient.rpc('get_quotes_by_account_executive');
+    const { data, error } = await supabase.rpc('get_quotes_by_account_executive');
 
     if (error) {
       console.error('Error fetching quotes by account executive:', error);
@@ -286,7 +300,7 @@ export class SupabaseService {
 
   // Get validation results for a specific quote - DEPRECATED: Now using dynamic validation
   // static async getQuoteValidationResults(quoteId: string): Promise<QuoteValidationResult[]> {
-  //   const { data, error } = await supabaseClient.rpc('get_quote_validation_results', {
+  //   const { data, error } = await supabase.rpc('get_quote_validation_results', {
   //     quote_id_param: quoteId
   //   });
   //
@@ -302,7 +316,7 @@ export class SupabaseService {
   static async getQuoteById(quoteId: string): Promise<any> {
     console.log('🔍 SupabaseService - getQuoteById called with ID:', quoteId);
     
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('quotes')
       .select(`
         *,
@@ -325,7 +339,7 @@ export class SupabaseService {
 
   // Create a new chat session
   static async createChatSession(sessionName?: string): Promise<string | null> {
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('chat_sessions')
       .insert({ session_name: sessionName })
       .select('id')
@@ -345,7 +359,7 @@ export class SupabaseService {
     role: 'user' | 'assistant',
     content: string
   ): Promise<void> {
-    const { error } = await supabaseClient
+    const { error } = await supabase
       .from('chat_messages')
       .insert({
         session_id: sessionId,
@@ -361,7 +375,7 @@ export class SupabaseService {
 
   // Get chat messages for a session
   static async getChatMessages(sessionId: string): Promise<any[]> {
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('chat_messages')
       .select('*')
       .eq('session_id', sessionId)
@@ -377,7 +391,7 @@ export class SupabaseService {
 
   // Get companies
   static async getCompanies(): Promise<any[]> {
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('companies')
       .select('*')
       .order('name');
@@ -392,7 +406,7 @@ export class SupabaseService {
 
   // Get account executives
   static async getAccountExecutives(): Promise<any[]> {
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('account_executives')
       .select('*')
       .eq('is_active', true)
@@ -406,9 +420,244 @@ export class SupabaseService {
     return data || [];
   }
 
+  static async getValidationCategories(): Promise<ValidationCategoryRow[]> {
+    const { data, error } = await supabase
+      .from('validation_categories')
+      .select('*')
+      .order('sort_order', { ascending: true })
+      .order('name', { ascending: true });
+
+    if (error) {
+      console.error('Error fetching validation categories:', error);
+      throw error;
+    }
+
+    return data ?? [];
+  }
+
+  static async ensureValidationCategoryByKey(
+    key: string,
+    name: string,
+    description?: string | null,
+    sortOrder?: number | null
+  ): Promise<ValidationCategoryRow> {
+    const normalizedKey = key.trim().toLowerCase();
+
+    const { data: existing, error: fetchError } = await supabase
+      .from('validation_categories')
+      .select('*')
+      .eq('key', normalizedKey)
+      .limit(1)
+      .maybeSingle();
+
+    if (fetchError && fetchError.code !== 'PGRST116') {
+      console.error('Error fetching validation category:', fetchError);
+      throw fetchError;
+    }
+
+    let targetCategory = existing;
+
+    if (!targetCategory) {
+      const { data: existingByName, error: fetchByNameError } = await supabase
+        .from('validation_categories')
+        .select('*')
+        .eq('name', name)
+        .limit(1)
+        .maybeSingle();
+
+      if (fetchByNameError && fetchByNameError.code !== 'PGRST116') {
+        console.error('Error fetching validation category by name:', fetchByNameError);
+        throw fetchByNameError;
+      }
+
+      targetCategory = existingByName ?? undefined;
+    }
+
+    if (targetCategory) {
+      const requiresUpdate =
+        targetCategory.key !== normalizedKey ||
+        targetCategory.name !== name ||
+        (description ?? null) !== targetCategory.description ||
+        (sortOrder ?? targetCategory.sort_order ?? 0) !== (targetCategory.sort_order ?? 0);
+
+      if (requiresUpdate) {
+        const { data: updated, error: updateError } = await supabase
+          .from('validation_categories')
+          .update({
+            key: normalizedKey,
+            name,
+            description: description ?? null,
+            sort_order: sortOrder ?? targetCategory.sort_order ?? 0,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', targetCategory.id)
+          .select('*')
+          .single();
+
+        if (updateError) {
+          console.error('Error updating validation category:', updateError);
+          throw updateError;
+        }
+
+        return updated;
+      }
+
+      return targetCategory;
+    }
+
+    const insertPayload = {
+      key: normalizedKey,
+      name,
+      description: description ?? null,
+      sort_order: sortOrder ?? 100,
+    };
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('validation_categories')
+      .insert([insertPayload])
+      .select('*')
+      .single();
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        const { data: existingByName } = await supabase
+          .from('validation_categories')
+          .select('*')
+          .eq('name', name)
+          .limit(1)
+          .maybeSingle();
+
+        if (existingByName) {
+          return existingByName;
+        }
+      }
+
+      console.error('Error creating validation category:', insertError);
+      throw insertError;
+    }
+
+    return inserted;
+  }
+
+  static async getValidationRuleByName(name: string): Promise<ValidationRuleRow | null> {
+    const { data, error } = await supabase
+      .from('validation_rules')
+      .select('*')
+      .eq('name', name)
+      .limit(1)
+      .maybeSingle();
+
+    if (error && error.code !== 'PGRST116') {
+      console.error('Error fetching validation rule by name:', error);
+      throw error;
+    }
+
+    return data ?? null;
+  }
+
+  static async createValidationRule(input: {
+    name: string;
+    description?: string | null;
+    category_id: string;
+    rule_type: string;
+    rule_config: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    status?: ValidationRuleStatus;
+    created_by?: string | null;
+    updated_by?: string | null;
+  }): Promise<ValidationRuleRow> {
+    const payload: ValidationRuleInsert = {
+      name: input.name,
+      description: input.description ?? null,
+      category_id: input.category_id,
+      rule_type: input.rule_type,
+      rule_config: input.rule_config as Json,
+      metadata: (input.metadata ?? {}) as Json,
+      status: input.status ?? 'draft',
+      is_active: input.status === 'active',
+      created_by: input.created_by ?? null,
+      updated_by: input.updated_by ?? null,
+    };
+
+    const { data, error } = await supabase
+      .from('validation_rules')
+      .insert([payload])
+      .select('*')
+      .single();
+
+    if (error) {
+      console.error('Error creating validation rule:', error);
+      throw error;
+    }
+
+    return data;
+  }
+
+  static async updateValidationRule(
+    id: string,
+    updates: {
+      name?: string;
+      description?: string | null;
+      category_id?: string;
+      rule_type?: string;
+      rule_config?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+      status?: ValidationRuleStatus;
+      created_by?: string | null;
+      updated_by?: string | null;
+    }
+  ): Promise<ValidationRuleRow> {
+    const payload: Partial<ValidationRuleRow> = {};
+
+    if (updates.name !== undefined) {
+      payload.name = updates.name;
+    }
+    if (updates.description !== undefined) {
+      payload.description = updates.description;
+    }
+    if (updates.category_id !== undefined) {
+      payload.category_id = updates.category_id;
+    }
+    if (updates.rule_type !== undefined) {
+      payload.rule_type = updates.rule_type;
+    }
+    if (updates.rule_config !== undefined) {
+      payload.rule_config = updates.rule_config as Json;
+    }
+    if (updates.metadata !== undefined) {
+      payload.metadata = updates.metadata as Json;
+    }
+    if (updates.status !== undefined) {
+      payload.status = updates.status;
+      payload.is_active = updates.status === 'active';
+    }
+    if (updates.created_by !== undefined) {
+      payload.created_by = updates.created_by;
+    }
+    if (updates.updated_by !== undefined) {
+      payload.updated_by = updates.updated_by;
+    }
+
+    payload.updated_at = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('validation_rules')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error) {
+      console.error('Error updating validation rule:', error);
+      throw error;
+    }
+
+    return data;
+  }
+
   // Get active validation rules with their categories
   static async getActiveValidationRules(): Promise<any[]> {
-    const { data, error } = await supabaseClient
+    const { data, error } = await supabase
       .from('validation_rules')
       .select(`
         id,
@@ -445,7 +694,7 @@ export class SupabaseService {
     validationsPassed: number,
     totalValidations: number
   ): Promise<{ error: any }> {
-    const { error } = await supabaseClient
+    const { error } = await supabase
       .from('quotes')
       .update({
         status,

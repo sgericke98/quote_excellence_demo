@@ -1,0 +1,40 @@
+"use server";
+
+import { RuleAuthoringAgent } from "@/lib/rule-authoring-agent";
+import { SupabaseService } from "@/lib/supabase-service";
+import { ValidationService } from "@/lib/validation-service";
+
+export async function authorRule(instruction: string, activateImmediately: boolean) {
+  const result = await RuleAuthoringAgent.createRuleFromText(instruction, {
+    activateImmediately,
+  });
+
+  return {
+    rule: {
+      ...result.rule,
+      metadata: result.rule.metadata
+        ? JSON.parse(JSON.stringify(result.rule.metadata))
+        : null,
+    },
+    category: result.category,
+    created: result.created,
+    normalizedConfig: JSON.parse(JSON.stringify(result.normalizedConfig)),
+    raw: JSON.parse(JSON.stringify(result.raw)),
+  };
+}
+
+export async function approveRule(ruleId: string, updatedBy?: string) {
+  const updated = await SupabaseService.updateValidationRule(ruleId, {
+    status: "active",
+    updated_by: updatedBy ?? "RuleAuthoringUI",
+  });
+
+  await ValidationService.clearRuleCache();
+
+  return {
+    rule: {
+      ...updated,
+      metadata: updated.metadata ? JSON.parse(JSON.stringify(updated.metadata)) : null,
+    },
+  };
+}
