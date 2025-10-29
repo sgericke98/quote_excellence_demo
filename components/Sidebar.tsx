@@ -22,7 +22,7 @@ const navigation = [
     icon: FileText,
   },
   {
-    name: "AI Quote Generation Agent",
+    name: "Quote Generation Agent",
     href: "/new-quote",
     icon: PlusCircle,
   },
