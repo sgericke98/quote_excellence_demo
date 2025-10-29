@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect, useCallback, type ReactNode } from "react";
+import { useState, useTransition, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import {
   Sparkles,
   Loader2,
@@ -8,12 +8,14 @@ import {
   XCircle,
   AlertCircle,
   ShieldCheck,
+  Search,
   Trash2,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
@@ -424,6 +426,7 @@ export default function RuleAuthoringPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [generatedRules, setGeneratedRules] = useState<GeneratedRule[]>([]);
   const [activeRules, setActiveRules] = useState<GeneratedRule[]>([]);
+  const [activeRulesSearchTerm, setActiveRulesSearchTerm] = useState("");
   const [activeRulesLoading, setActiveRulesLoading] = useState(false);
   const [activeRulesError, setActiveRulesError] = useState<string | null>(null);
   const [rulesTab, setRulesTab] = useState<"generated" | "active">("generated");
@@ -432,6 +435,32 @@ export default function RuleAuthoringPage() {
   const [deletingRuleId, setDeletingRuleId] = useState<string | null>(null);
   const [isDeleting, startDelete] = useTransition();
   const { toast } = useToast();
+
+  const filteredActiveRules = useMemo(() => {
+    const query = activeRulesSearchTerm.trim().toLowerCase();
+
+    if (!query) {
+      return activeRules;
+    }
+
+    return activeRules.filter((rule) => {
+      const matchesName = rule.name.toLowerCase().includes(query);
+      const matchesDescription = rule.description?.toLowerCase().includes(query) ?? false;
+      const matchesCategory = rule.category.toLowerCase().includes(query);
+      const matchesRuleType = (ruleTypeLabels[rule.ruleType] ?? "").toLowerCase().includes(query);
+      const matchesSeverity = rule.severity?.toLowerCase().includes(query) ?? false;
+      const matchesMetadata = rule.metadata ? JSON.stringify(rule.metadata).toLowerCase().includes(query) : false;
+
+      return (
+        matchesName ||
+        matchesDescription ||
+        matchesCategory ||
+        matchesRuleType ||
+        matchesSeverity ||
+        matchesMetadata
+      );
+    });
+  }, [activeRules, activeRulesSearchTerm]);
 
   const fetchActiveRules = useCallback(async () => {
     setActiveRulesLoading(true);
@@ -804,12 +833,25 @@ export default function RuleAuthoringPage() {
             </TabsContent>
 
             <TabsContent value="active" className="pt-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-semibold">Active Rules</h2>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-2xl font-semibold">Active Rules</h2>
+                  {!activeRulesLoading && activeRules.length > 0 && (
+                    <Badge variant="outline" className="bg-emerald-100 text-emerald-800 border-emerald-200">
+                      {activeRules.length} live
+                    </Badge>
+                  )}
+                </div>
                 {!activeRulesLoading && activeRules.length > 0 && (
-                  <Badge variant="outline" className="bg-emerald-100 text-emerald-800 border-emerald-200">
-                    {activeRules.length} live
-                  </Badge>
+                  <div className="relative w-full sm:w-80">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={activeRulesSearchTerm}
+                      onChange={(event) => setActiveRulesSearchTerm(event.target.value)}
+                      placeholder="Search active rules..."
+                      className="pl-9"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -834,7 +876,31 @@ export default function RuleAuthoringPage() {
                 </Card>
               ) : (
                 <div className="space-y-4">
-                  {activeRules.map(renderRuleCard)}
+                  {activeRulesSearchTerm.trim() && (
+                    <p className="text-sm text-muted-foreground">
+                      Showing {filteredActiveRules.length} of {activeRules.length} active rules
+                    </p>
+                  )}
+
+                  {filteredActiveRules.length === 0 ? (
+                    <Card className="border-dashed">
+                      <CardContent className="py-10 text-center text-muted-foreground space-y-3">
+                        <p>No active rules match your search.</p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setActiveRulesSearchTerm("")}
+                          className="gap-2"
+                        >
+                          Clear search
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  ) : (
+                    <div className="space-y-4">
+                      {filteredActiveRules.map(renderRuleCard)}
+                    </div>
+                  )}
                 </div>
               )}
             </TabsContent>

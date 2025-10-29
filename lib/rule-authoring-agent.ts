@@ -205,13 +205,24 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
 
     if (!Array.isArray(working.cases)) {
       const normalizedCases: Record<string, unknown>[] = [];
-      const rawCases =
+      let rawCases =
         working.cases !== undefined
           ? working.cases
           : working["case"] ??
             working["case_value"] ??
             working["case_values"] ??
             working["matches"];
+
+      if (typeof rawCases === "string") {
+        const trimmed = rawCases.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          try {
+            rawCases = JSON.parse(trimmed) as unknown;
+          } catch (error) {
+            console.warn("Failed to parse value_match cases string as JSON", error);
+          }
+        }
+      }
 
       if (Array.isArray(rawCases)) {
         (rawCases as unknown[]).forEach((value) => {
@@ -282,6 +293,9 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
 
       if (normalizedCases.length > 0) {
         working.cases = normalizedCases;
+      } else if (!Array.isArray(working.cases)) {
+        console.warn("value_match rule did not provide any cases; defaulting to empty list.");
+        working.cases = [];
       }
     }
 
