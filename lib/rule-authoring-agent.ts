@@ -198,23 +198,117 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
     }
   }
 
-  if (ruleType === "value_match" && Array.isArray(working.cases)) {
-    working.cases = working.cases.map((caseEntry, index) => {
-      if (typeof caseEntry !== "object" || caseEntry === null) {
-        console.warn(`value_match.cases[${index}] is invalid; creating default warning case.`);
-        return {
-          equals: null,
-          status: "warning",
-          message: "Case triggered",
-        };
+  if (ruleType === "value_match") {
+    if (!working.field_path && typeof working.field === "string") {
+      working.field_path = working.field;
+    }
+
+    if (!Array.isArray(working.cases)) {
+      const normalizedCases: Record<string, unknown>[] = [];
+      const rawCases =
+        working.cases !== undefined
+          ? working.cases
+          : working["case"] ??
+            working["case_value"] ??
+            working["case_values"] ??
+            working["matches"];
+
+      if (Array.isArray(rawCases)) {
+        (rawCases as unknown[]).forEach((value) => {
+          if (value && typeof value === "object" && !Array.isArray(value)) {
+            normalizedCases.push({ ...(value as Record<string, unknown>) });
+          } else if (value !== undefined && value !== null) {
+            normalizedCases.push({
+              equals: value as string | number | boolean,
+              status: normalizeStatusValue(working.status, "warning"),
+              message: typeof working.message === "string" ? working.message : "Case triggered",
+            });
+          }
+        });
+      } else if (rawCases && typeof rawCases === "object") {
+        const record = rawCases as Record<string, unknown>;
+        const hasExplicitCaseShape =
+          "equals" in record || "status" in record || "message" in record;
+
+        if (hasExplicitCaseShape) {
+          normalizedCases.push(record);
+        } else {
+          Object.entries(record).forEach(([equalsKey, value]) => {
+            if (value && typeof value === "object" && !Array.isArray(value)) {
+              normalizedCases.push({
+                equals: equalsKey,
+                ...(value as Record<string, unknown>),
+              });
+            } else {
+              let message = "Case triggered";
+              if (typeof value === "string") {
+                const trimmed = value.trim().toLowerCase();
+                if (!["passed", "failed", "warning"].includes(trimmed)) {
+                  message = value;
+                }
+              }
+
+              normalizedCases.push({
+                equals: equalsKey,
+                status: normalizeStatusValue(value, "warning"),
+                message,
+              });
+            }
+          });
+        }
+      } else if (rawCases !== undefined && rawCases !== null) {
+        normalizedCases.push({
+          equals: rawCases as string | number | boolean,
+          status: normalizeStatusValue(working.status, "warning"),
+          message: typeof working.message === "string" ? working.message : "Case triggered",
+        });
       }
-      const entry = { ...caseEntry } as Record<string, unknown>;
-      entry.status = normalizeStatusValue(entry.status, "warning");
-      if (!entry.message) {
-        entry.message = "Case triggered";
+
+      if (
+        normalizedCases.length === 0 &&
+        (working.equals !== undefined ||
+          working.value !== undefined ||
+          working.target !== undefined ||
+          working.match !== undefined)
+      ) {
+        const equalsValue =
+          working.equals ?? working.value ?? working.target ?? working.match;
+        normalizedCases.push({
+          equals: equalsValue as string | number | boolean,
+          status: normalizeStatusValue(working.status, "warning"),
+          message: typeof working.message === "string" ? working.message : "Case triggered",
+        });
       }
-      return entry;
-    });
+
+      if (normalizedCases.length > 0) {
+        working.cases = normalizedCases;
+      }
+    }
+
+    if (Array.isArray(working.cases)) {
+      working.cases = working.cases.map((caseEntry, index) => {
+        if (typeof caseEntry !== "object" || caseEntry === null) {
+          console.warn(`value_match.cases[${index}] is invalid; creating default warning case.`);
+          return {
+            equals: null,
+            status: "warning",
+            message: "Case triggered",
+          };
+        }
+        const entry = { ...caseEntry } as Record<string, unknown>;
+        entry.status = normalizeStatusValue(entry.status, "warning");
+        if (!entry.message) {
+          entry.message = "Case triggered";
+        }
+        if (
+          entry.equals === undefined &&
+          (typeof entry.value === "string" || typeof entry.value === "number" || typeof entry.value === "boolean")
+        ) {
+          entry.equals = entry.value;
+        }
+        return entry;
+      });
+    }
   }
 
   return working;
