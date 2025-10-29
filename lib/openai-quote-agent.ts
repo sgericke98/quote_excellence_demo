@@ -376,6 +376,9 @@ Always use the exact company IDs from the MCP context when available. If a compa
       if (computedTermEnd) {
         parsedData.term_end = computedTermEnd;
       }
+
+      const normalizedProbability = this.normalizeProbability(parsedData.probability);
+      parsedData.probability = normalizedProbability;
       
       // Step 3: Get pricing recommendations from MCP server if company and product are identified
       if (parsedData.company_id && parsedData.product_family) {
@@ -543,6 +546,52 @@ Always use the exact company IDs from the MCP context when available. If a compa
     endDate.setUTCMonth(endDate.getUTCMonth() + months);
 
     return endDate.toISOString().slice(0, 10);
+  }
+
+  private static normalizeProbability(value: unknown): number | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    const clampPercentage = (percentage: number): number => {
+      if (!Number.isFinite(percentage)) {
+        return 0;
+      }
+
+      const bounded = Math.min(Math.max(percentage, 0), 100);
+      return Math.round(bounded);
+    };
+
+    if (typeof value === "number") {
+      const scaled = value >= 0 && value <= 1 ? value * 100 : value;
+      return clampPercentage(scaled);
+    }
+
+    if (typeof value === "string") {
+      const cleaned = value.trim();
+      if (cleaned.length === 0) {
+        return null;
+      }
+
+      const match = cleaned.match(/-?\d+(?:\.\d+)?/);
+      if (!match) {
+        console.warn("normalizeProbability: unable to parse probability string", value);
+        return null;
+      }
+
+      const numeric = Number(match[0]);
+      if (!Number.isFinite(numeric)) {
+        console.warn("normalizeProbability: non-numeric probability value", value);
+        return null;
+      }
+
+      const hasPercentSymbol = cleaned.includes("%");
+      const scaled = hasPercentSymbol || numeric > 1 ? numeric : numeric * 100;
+      return clampPercentage(scaled);
+    }
+
+    console.warn("normalizeProbability: unsupported probability value", value);
+    return null;
   }
   
   /**
