@@ -3,31 +3,70 @@
 import { QuoteDashboard } from "@/components/QuoteDashboard";
 import { SupabaseService } from "@/lib/supabase-service";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function QuotesPage() {
+  const router = useRouter();
   const [allQuotes, setAllQuotes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const fetchData = async () => {
+    try {
+      console.log('Fetching quotes from Supabase...');
+      
+      const quotes = await SupabaseService.getAllQuotes();
+
+      console.log('Quotes fetched:', {
+        allQuotes: quotes.length
+      });
+
+      setAllQuotes(quotes);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        console.log('Fetching quotes from Supabase...');
-        
-        const quotes = await SupabaseService.getAllQuotes();
+    fetchData();
+  }, []);
 
-        console.log('Quotes fetched:', {
-          allQuotes: quotes.length
-        });
+  // Listen for custom event when validation rules change
+  useEffect(() => {
+    const handleRulesChanged = async () => {
+      console.log('📢 Rules changed event received, refetching quotes...');
+      
+      // Clear ValidationService cache to ensure fresh rules are loaded
+      const { ValidationService } = await import('@/lib/validation-service');
+      await ValidationService.clearRuleCache();
+      
+      // Wait a bit longer to ensure background quote status refresh completes
+      setTimeout(() => {
+        fetchData();
+      }, 2000); // Give time for background quote status updates to complete
+    };
 
-        setAllQuotes(quotes);
-      } catch (error) {
-        console.error('Error fetching data:', error);
-      } finally {
-        setLoading(false);
+    // Listen for custom event dispatched from rule-authoring page
+    window.addEventListener('validation-rules-changed', handleRulesChanged);
+    
+    // Also refetch when page becomes visible (user navigates back from rule-authoring)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        setTimeout(() => {
+          fetchData();
+        }, 500);
       }
     };
 
-    fetchData();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('validation-rules-changed', handleRulesChanged);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleVisibilityChange);
+    };
   }, []);
 
   const handleApproveQuote = async (quoteId: string) => {

@@ -24,6 +24,7 @@ import type { Database } from "@/integrations/supabase/types";
 import type { RuleConfig } from "@/lib/validation-service";
 import { authorRule, approveRule, deleteRule } from "./actions";
 import { SupabaseService } from "@/lib/supabase-service";
+import { ValidationService } from "@/lib/validation-service";
 import { clearValidationCache } from "@/lib/cache-utils";
 import { cn } from "@/lib/utils";
 
@@ -526,7 +527,15 @@ export default function RuleAuthoringPage() {
     try {
       setIsLoading(true);
       const result = await authorRule(instruction, activate);
-
+      
+      // Clear client-side cache to ensure fresh validation results
+      clearValidationCache();
+      
+      // Clear ValidationService cache on client side if rule was activated
+      if (activate && typeof window !== 'undefined') {
+        await ValidationService.clearRuleCache();
+      }
+      
       const metadata = result.rule.metadata as Record<string, unknown> | null;
       const severity = typeof metadata?.severity === "string" ? metadata.severity : undefined;
       const config = result.normalizedConfig as RuleConfig;
@@ -547,6 +556,11 @@ export default function RuleAuthoringPage() {
         },
         ...prev,
       ]);
+
+      // Dispatch event to notify quotes page that rules have changed (if activated)
+      if (activate && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('validation-rules-changed'));
+      }
 
       toast({
         title: activate ? "Rule activated" : "Rule drafted",
@@ -571,6 +585,15 @@ export default function RuleAuthoringPage() {
     startApprove(async () => {
       try {
         const response = await approveRule(ruleId);
+        
+        // Clear client-side cache to ensure fresh validation results
+        clearValidationCache();
+        
+        // Clear ValidationService cache on client side
+        if (typeof window !== 'undefined') {
+          await ValidationService.clearRuleCache();
+        }
+        
         setGeneratedRules((prev) =>
           prev.map((rule) => {
             if (rule.id !== ruleId) return rule;
@@ -586,6 +609,12 @@ export default function RuleAuthoringPage() {
           })
         );
         await fetchActiveRules();
+        
+        // Dispatch event to notify quotes page that rules have changed
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('validation-rules-changed'));
+        }
+        
         toast({
           title: "Rule activated",
           description: "The rule is now live and will be applied during validation.",
@@ -620,6 +649,10 @@ export default function RuleAuthoringPage() {
         setActiveRules((prev) => prev.filter((item) => item.id !== ruleId));
         if (typeof window !== "undefined") {
           clearValidationCache();
+          // Clear ValidationService cache on client side
+          await ValidationService.clearRuleCache();
+          // Dispatch event to notify quotes page that rules have changed
+          window.dispatchEvent(new CustomEvent('validation-rules-changed'));
         }
         toast({
           title: "Rule deleted",

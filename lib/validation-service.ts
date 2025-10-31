@@ -625,6 +625,20 @@ export class ValidationService {
 
   private static evaluateRule(rule: ParsedValidationRule, quote: QuoteData): ValidationCheck {
     try {
+      // Check if rule has conditional metadata that requires mixed products
+      const metadata = rule.metadata;
+      if (metadata && typeof metadata === "object" && metadata.requires_mixed_products === true) {
+        const hasMultipleProducts = this.hasMultipleProducts(quote);
+        if (!hasMultipleProducts) {
+          // Rule doesn't apply - return passed
+          return {
+            name: rule.name,
+            status: "passed",
+            message: metadata.skip_message as string || "Rule does not apply to single-product quotes",
+          };
+        }
+      }
+
       switch (rule.ruleType) {
         case "presence":
           return this.evaluatePresenceRule(rule, quote);
@@ -649,6 +663,18 @@ export class ValidationService {
         message: "Validation rule is misconfigured and could not be evaluated",
       };
     }
+  }
+
+  private static hasMultipleProducts(quote: QuoteData): boolean {
+    // Check if product_family contains multiple products (separated by '+')
+    const productFamily = quote.product_family;
+    if (!productFamily || typeof productFamily !== "string") {
+      return false;
+    }
+    
+    // Split by '+' and check if we have multiple non-empty products
+    const products = productFamily.split("+").map(p => p.trim()).filter(p => p.length > 0);
+    return products.length > 1;
   }
 
   private static evaluatePresenceRule(rule: ParsedValidationRule, quote: QuoteData): ValidationCheck {

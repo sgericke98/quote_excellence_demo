@@ -189,6 +189,112 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
         }
         return entry;
       });
+      
+      // Validate and fix threshold coverage
+      // Check if there's a threshold with only min (no max) that flags values
+      const thresholdsArray = working.thresholds as Array<Record<string, unknown>>;
+      
+      // If there's a threshold with only min that flags (warning/failed), ensure there's a max threshold for values below
+      const onlyMinThreshold = thresholdsArray.find(
+        (t) => t.min !== undefined && t.max === undefined
+      );
+      
+      if (onlyMinThreshold) {
+        const minValue = onlyMinThreshold.min as number;
+        const minStatus = normalizeStatusValue(onlyMinThreshold.status, "warning");
+        
+        // If the min threshold is for flagging (warning/failed), add a max threshold for passing values below
+        if (minStatus !== "passed") {
+          // Check if there's already a threshold with max that would cover values <= minValue
+          const hasMaxForBelow = thresholdsArray.some(
+            (t) => {
+              const tMax = t.max as number | undefined;
+              const tStatus = normalizeStatusValue(t.status, "warning");
+              // Check if there's a passing threshold with max >= minValue that would cover values below
+              return tMax !== undefined && tMax >= minValue && tStatus === "passed";
+            }
+          );
+          
+          if (!hasMaxForBelow) {
+            console.log(`🔧 Auto-fixing threshold coverage: Adding max threshold for values <= ${minValue}`);
+            // Add the pass threshold first (so it's evaluated first), then the flag threshold
+            working.thresholds = [
+              {
+                max: minValue,
+                inclusive_max: true,
+                status: "passed",
+                message: `Value {{value}} is within acceptable limits (≤${minValue})`
+              },
+              ...thresholdsArray.map((t) => {
+                // Make sure the min threshold is exclusive if it wasn't specified
+                if (t.min !== undefined && t.max === undefined && t.inclusive_min === undefined) {
+                  return { ...t, inclusive_min: false };
+                }
+                return t;
+              })
+            ];
+          }
+        }
+      }
+      
+      // If there's a threshold with only max that flags, ensure there's a min threshold for values above
+      const onlyMaxThreshold = thresholdsArray.find(
+        (t) => t.max !== undefined && t.min === undefined
+      );
+      
+      if (onlyMaxThreshold) {
+        const maxValue = onlyMaxThreshold.max as number;
+        const maxStatus = normalizeStatusValue(onlyMaxThreshold.status, "warning");
+        
+        // If the max threshold is for flagging, add a min threshold for passing values above
+        if (maxStatus !== "passed") {
+          // Check if there's already a threshold with min that would cover values >= maxValue
+          const hasMinForAbove = thresholdsArray.some(
+            (t) => {
+              const tMin = t.min as number | undefined;
+              const tStatus = normalizeStatusValue(t.status, "warning");
+              // Check if there's a passing threshold with min <= maxValue that would cover values above
+              return tMin !== undefined && tMin <= maxValue && tStatus === "passed";
+            }
+          );
+          
+          if (!hasMinForAbove) {
+            console.log(`🔧 Auto-fixing threshold coverage: Adding min threshold for values > ${maxValue}`);
+            // Keep existing thresholds first, then add the pass threshold for values above
+            working.thresholds = [
+              ...thresholdsArray.map((t) => {
+                // Make sure the max threshold is exclusive if it wasn't specified
+                if (t.max !== undefined && t.min === undefined && t.inclusive_max === undefined) {
+                  return { ...t, inclusive_max: false };
+                }
+                return t;
+              }),
+              {
+                min: maxValue,
+                inclusive_min: false,
+                status: "passed",
+                message: `Value {{value}} is within acceptable limits (>${maxValue})`
+              }
+            ];
+          }
+        }
+      }
+      
+      // Ensure default is set to 'passed' if no thresholds cover all cases
+      if (!working.default) {
+        const allThresholds = working.thresholds as Array<Record<string, unknown>>;
+        const hasUnboundedThreshold = allThresholds.some(
+          (t) => t.min === undefined || t.max === undefined
+        );
+        
+        // If we don't have full coverage, set default to passed to avoid flagging everything
+        if (!hasUnboundedThreshold) {
+          working.default = {
+            status: "passed",
+            message: "Value {{value}} is within acceptable limits"
+          };
+        }
+      }
     }
   }
 
@@ -356,6 +462,16 @@ export class RuleAuthoringAgent {
             categorySummary,
             "For messages include helpful tokens like {{value}}, {{missing}}, or {{threshold}}.",
             "When recommending numeric thresholds include rationale in metadata.rationale.",
+            "CRITICAL: For numeric_thresholds rules, you MUST provide complete coverage:",
+            "- If flagging values 'above X', you MUST also include a threshold for values <= X that returns 'passed' status",
+            "- If flagging values 'below X', you MUST also include a threshold for values >= X that returns 'passed' status",
+            "- Example: To flag discounts above 20%, create: [max:20 status:'passed'], [min:20 inclusive_min:false status:'warning']",
+            "- NEVER create a threshold with only 'min' and no complementary 'max' threshold - this causes ALL values to be flagged",
+            "CRITICAL: For conditional rules (e.g., 'when X and Y are present', 'subscription products with non-subscription products'):",
+            "- Rules that mention 'with', 'when', 'if', or 'combined' products need metadata.requires_mixed_products: true",
+            "- These rules should only apply when product_family contains multiple products (separated by '+')",
+            "- Add metadata: { requires_mixed_products: true, skip_message: 'Rule applies only to mixed product quotes' }",
+            "- Example: 'Do not allow subscription products with non-subscription products that have > 10% discount' requires metadata.requires_mixed_products: true",
             "Default status should be 'draft' unless explicitly instructed otherwise.",
             "Only reference fields from this list:",
             AVAILABLE_FIELDS.map((field) => `- ${field.field}: ${field.description}`).join("\n"),
@@ -489,7 +605,7 @@ export class RuleAuthoringAgent {
       created = true;
     }
 
-    await ValidationService.clearRuleCache();
+    // Cache is automatically cleared by SupabaseService.updateValidationRule/createValidationRule
 
     return {
       rule: record,

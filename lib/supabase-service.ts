@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { supabaseClient } from './supabase-client';
+import { ValidationService } from './validation-service';
 import type { Database, Json } from '@/integrations/supabase/types';
 
 type Quote = Database['public']['Tables']['quotes']['Row'];
@@ -596,6 +597,9 @@ export class SupabaseService {
       throw error;
     }
 
+    // Clear validation rules cache whenever a new rule is created
+    await ValidationService.clearRuleCache();
+
     return data;
   }
 
@@ -658,6 +662,9 @@ export class SupabaseService {
       throw error;
     }
 
+    // Clear validation rules cache whenever a rule is updated
+    await ValidationService.clearRuleCache();
+
     return data;
   }
 
@@ -703,6 +710,9 @@ export class SupabaseService {
       console.error('Error deleting validation rule:', error);
       throw error;
     }
+
+    // Clear validation rules cache whenever a rule is deleted
+    await ValidationService.clearRuleCache();
   }
 
   static async approveQuoteByDealDesk(quoteId: string): Promise<void> {
