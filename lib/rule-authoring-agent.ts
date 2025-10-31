@@ -110,8 +110,55 @@ const RULE_SCHEMA = {
       enum: ["draft", "active", "archived"],
       description: "Lifecycle status for the rule"
     },
+    metadata: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      description: "Optional metadata including requires_mixed_products flag for conditional rules. Set to null if not applicable.",
+      required: [
+        "requires_mixed_products",
+        "skip_message",
+        "severity",
+        "rationale",
+        "recommended_action",
+        "related_fields",
+        "references"
+      ],
+      properties: {
+        requires_mixed_products: {
+          type: ["boolean", "null"],
+          description: "Set to true if rule only applies when quote has multiple products (separated by '+'). Set to null if not applicable."
+        },
+        skip_message: {
+          type: ["string", "null"],
+          description: "Message to show when rule doesn't apply (e.g., for single-product quotes). Set to null if not applicable."
+        },
+        severity: {
+          type: ["string", "null"],
+          enum: ["critical", "high", "medium", "low", "info"],
+          description: "Severity level. Set to null if not applicable."
+        },
+        rationale: {
+          type: ["string", "null"],
+          description: "Rationale for the rule. Set to null if not applicable."
+        },
+        recommended_action: {
+          type: ["string", "null"],
+          description: "Recommended action. Set to null if not applicable."
+        },
+        related_fields: {
+          type: ["array", "null"],
+          items: { type: "string" },
+          description: "Related fields. Set to null if not applicable."
+        },
+        references: {
+          type: ["array", "null"],
+          items: { type: "string" },
+          description: "References. Set to null if not applicable."
+        }
+      }
+    },
   },
-  required: ["name", "description", "category", "rule_type", "rule_config", "status"],
+  required: ["name", "description", "category", "rule_type", "rule_config", "status", "metadata"],
 };
 
 function slugify(input: string): string {
@@ -467,11 +514,14 @@ export class RuleAuthoringAgent {
             "- If flagging values 'below X', you MUST also include a threshold for values >= X that returns 'passed' status",
             "- Example: To flag discounts above 20%, create: [max:20 status:'passed'], [min:20 inclusive_min:false status:'warning']",
             "- NEVER create a threshold with only 'min' and no complementary 'max' threshold - this causes ALL values to be flagged",
-            "CRITICAL: For conditional rules (e.g., 'when X and Y are present', 'subscription products with non-subscription products'):",
-            "- Rules that mention 'with', 'when', 'if', or 'combined' products need metadata.requires_mixed_products: true",
-            "- These rules should only apply when product_family contains multiple products (separated by '+')",
-            "- Add metadata: { requires_mixed_products: true, skip_message: 'Rule applies only to mixed product quotes' }",
-            "- Example: 'Do not allow subscription products with non-subscription products that have > 10% discount' requires metadata.requires_mixed_products: true",
+            "CRITICAL: For conditional rules that apply ONLY when a quote has MULTIPLE PRODUCTS:",
+            "- ANY rule mentioning 'mixed products', 'subscription with non-subscription', 'combined products', 'multiple products', 'product combinations', or similar MUST include metadata.requires_mixed_products: true",
+            "- Keywords that indicate this: 'with', 'when combined', 'mixed', 'subscription products with', 'non-subscription products combined with'",
+            "- These rules should ONLY apply when product_family contains multiple products separated by '+'",
+            "- ALWAYS add: metadata: { requires_mixed_products: true, skip_message: 'Rule applies only to quotes with multiple products' }",
+            "- Example: 'Do not allow subscription products with non-subscription products that have > 10% discount' MUST have metadata.requires_mixed_products: true",
+            "- Without this flag, the rule will incorrectly apply to ALL quotes, not just mixed-product quotes",
+            "- If the user prompt mentions ANY combination of product types (subscription/non-subscription, etc.), you MUST set requires_mixed_products: true",
             "Default status should be 'draft' unless explicitly instructed otherwise.",
             "Only reference fields from this list:",
             AVAILABLE_FIELDS.map((field) => `- ${field.field}: ${field.description}`).join("\n"),
