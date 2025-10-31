@@ -294,11 +294,17 @@ export class OpenAIQuoteAgent {
    */
   static async processQuoteInput(input: string): Promise<QuoteProcessingResult> {
     try {
-      // Step 1: Get comprehensive context from MCP Server
-      const mcpContext = await MCPServer.getAllContext();
-      const companyContext = await MCPServer.getCompanyContext();
-      const productContext = await MCPServer.getProductContext();
-      const { nextQuoteId, lastApprovedQuoteId } = await this.getNextQuoteId();
+      // Step 1: Get comprehensive context from MCP Server (parallelized)
+      // Note: getAllContext() already returns companies, products, and accountExecutives
+      // No need to fetch them separately
+      const [mcpContext, quoteIdData] = await Promise.all([
+        MCPServer.getAllContext(),
+        this.getNextQuoteId()
+      ]);
+      
+      const { nextQuoteId } = quoteIdData;
+      const companyContext = mcpContext.companies;
+      const productContext = mcpContext.products;
       
       // Step 2: Call OpenAI with structured outputs
       const completion = await openai.chat.completions.create({
@@ -336,9 +342,8 @@ CONTRACT TERMS:
 - Data residency defaults to "US East" unless specified
 
 QUOTE IDENTIFIER:
-- The most recent approved quote ID is ${lastApprovedQuoteId ?? 'N/A (no approved quotes yet)'}.
-- Always increment the numeric portion of the last approved quote ID while preserving its prefix.
-- For this request, use the next sequential ID ${nextQuoteId} and output it exactly in the quote_id field.
+- The next quote ID has been calculated as ${nextQuoteId} based on the latest quote in the system.
+- Use this exact ID (${nextQuoteId}) in the quote_id field.
 
 ACCOUNT TEAM GUIDANCE:
 - Match account executives using MCP context; when no match exists, set account_executive_id to null (not an empty string).
@@ -628,23 +633,12 @@ Always use the exact company IDs from the MCP context when available. If a compa
   }
   
   /**
-   * Determine the next sequential quote ID using the latest approved quote in Supabase.
+   * Determine the next sequential quote ID using the latest quote in Supabase.
+   * We always increment from the latest quote ID (regardless of status) to avoid gaps.
    */
-  private static async getNextQuoteId(): Promise<{ nextQuoteId: string; lastApprovedQuoteId: string | null }> {
+  private static async getNextQuoteId(): Promise<{ nextQuoteId: string }> {
     try {
-      const { data: approvedQuote, error: approvedError } = await supabase
-        .from('quotes')
-        .select('id, created_at')
-        .eq('creation_status', 'approved')
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (approvedError) {
-        console.error('Error fetching last approved quote ID:', approvedError);
-      }
-
+      // Fetch the latest quote (any status) - this is what we use for ID calculation
       const { data: latestQuote, error: latestError } = await supabase
         .from('quotes')
         .select('id, created_at')
@@ -657,20 +651,19 @@ Always use the exact company IDs from the MCP context when available. If a compa
         console.error('Error fetching latest quote ID:', latestError);
       }
 
-      const lastApprovedId = approvedQuote?.id ?? null;
-      const baseId = latestQuote?.id ?? lastApprovedId;
+      const baseId = latestQuote?.id ?? null;
 
       if (!baseId) {
         const fallbackId = this.buildDefaultQuoteId();
-        return { nextQuoteId: fallbackId, lastApprovedQuoteId: lastApprovedId };
+        return { nextQuoteId: fallbackId };
       }
 
       const nextId = this.computeNextQuoteId(baseId);
-      return { nextQuoteId: nextId, lastApprovedQuoteId: lastApprovedId };
+      return { nextQuoteId: nextId };
     } catch (err) {
       console.error('Unexpected error determining next quote ID:', err);
       const fallbackId = this.buildDefaultQuoteId();
-      return { nextQuoteId: fallbackId, lastApprovedQuoteId: null };
+      return { nextQuoteId: fallbackId };
     }
   }
 
@@ -959,3 +952,4 @@ Always use the exact company IDs from the MCP context when available. If a compa
     return normalized === trimmed ? normalized : null;
   }
 }
+
