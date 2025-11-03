@@ -272,7 +272,7 @@ async function processQuotes(data: any[]): Promise<{ imported: number; errors: n
         billing_cadence: row[19]?.toString().trim() || 'Annual upfront',
         channel: row[20]?.toString().trim() || 'Direct',
         data_residency: row[21]?.toString().trim() || 'US East',
-        competitor: row[22]?.toString().trim() || 'Proofpoint',
+        competitor: row[22]?.toString().trim() || 'Beacon',
         dpa_flag: row[23]?.toString().trim() || 'Not Required',
         master_terms: row[24]?.toString().trim() || 'Standard MSA v2.1',
         price_book: row[25]?.toString().trim() || 'NA Enterprise 2024',

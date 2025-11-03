@@ -45,8 +45,8 @@ function LogoIcon({ className }: { className?: string }) {
 
   return (
     <Image 
-      src="/proofpoint-logo.png" 
-      alt="Proofpoint" 
+      src="/beacon-logo.webp" 
+      alt="Beacon Logo" 
       className={cn("h-6 w-auto max-w-full object-contain", className)} 
       width={24} 
       height={24}
@@ -129,7 +129,7 @@ export function Sidebar() {
         <div className="p-4 border-t">
           <div className="text-xs text-muted-foreground">
             <p>Salesforce Quote Validation</p>
-            <p>Powered by Proofpoint</p>
+            <p>Powered by Beacon</p>
           </div>
         </div>
       )}
