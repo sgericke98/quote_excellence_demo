@@ -17,4 +17,4 @@ Prompt 3 (Rules):
 We have a profit issue and we need to flag all discounts above 10% and require an exception review by pricing committee   
  
 Prompt 4: 
-Do not allow subscription products with non-subscription products that have more than 10% discount
+Do not allow subscription products with non-subscription products that have more than 5% discount
