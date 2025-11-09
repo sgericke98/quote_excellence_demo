@@ -2,10 +2,16 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { MCPServer } from './mcp-server';
 import type { ProductContext } from './mcp-server';
-import { getOpenAIClient } from './openai-client';
+import { getEnhancedOpenAIClient } from './openai-client';
+import { aiLogger } from './ai-logger';
+import { aiSecurity } from './ai-security';
+import { aiRateLimiter } from './ai-rate-limiter';
+import { promptManager } from './prompt-manager';
+import { aiAudit } from './ai-audit';
+import { getAIConfig } from './ai-config';
 
-// Initialize OpenAI client
-const openai = getOpenAIClient();
+// Initialize enhanced OpenAI client
+const openai = getEnhancedOpenAIClient();
 
 // Initialize Supabase client
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -291,12 +297,73 @@ export class OpenAIQuoteAgent {
   
   /**
    * Process natural language input using OpenAI GPT-5 with structured outputs
+   * Enhanced with enterprise features: security, rate limiting, caching, audit logging
    */
-  static async processQuoteInput(input: string): Promise<QuoteProcessingResult> {
+  static async processQuoteInput(
+    input: string,
+    options: {
+      userId?: string;
+      organizationId?: string;
+      ipAddress?: string;
+    } = {}
+  ): Promise<QuoteProcessingResult> {
+    const startTime = Date.now();
+    const correlationId = aiLogger.generateCorrelationId();
+    const config = getAIConfig();
+    
     try {
-      // Step 1: Get comprehensive context from MCP Server (parallelized)
-      // Note: getAllContext() already returns companies, products, and accountExecutives
-      // No need to fetch them separately
+      // Step 1: Security validation
+      aiLogger.info('Validating input security', {
+        correlationId,
+        operationType: 'quote_processing',
+      });
+
+      const securityCheck = aiSecurity.validateInput(input, {
+        allowPII: false,
+        strictMode: false,
+      });
+
+      if (!securityCheck.safe) {
+        const errorMessage = `Security validation failed: ${securityCheck.issues.map(i => i.message).join(', ')}`;
+        const securityError = new Error(errorMessage);
+        aiLogger.error(errorMessage, securityError, {
+          correlationId,
+          issues: securityCheck.issues,
+        });
+        
+        // Use sanitized input if available, otherwise throw
+        if (securityCheck.sanitizedInput) {
+          input = securityCheck.sanitizedInput;
+          aiLogger.warn('Using sanitized input', {
+            correlationId,
+          });
+        } else {
+          throw new Error(errorMessage);
+        }
+      }
+
+      // Step 2: Rate limiting
+      const rateLimitResult = aiRateLimiter.checkRateLimit({
+        userId: options.userId,
+        organizationId: options.organizationId,
+        ipAddress: options.ipAddress,
+      });
+
+      if (!rateLimitResult.allowed) {
+        const error = new Error(`Rate limit exceeded. Reset at: ${new Date(rateLimitResult.resetAt).toISOString()}`);
+        aiLogger.error('Rate limit exceeded', error, {
+          correlationId,
+          remaining: rateLimitResult.remaining,
+          limit: rateLimitResult.limit,
+        });
+        throw error;
+      }
+
+      // Step 3: Get comprehensive context from MCP Server (parallelized)
+      aiLogger.info('Fetching MCP context', {
+        correlationId,
+      });
+
       const [mcpContext, quoteIdData] = await Promise.all([
         MCPServer.getAllContext(),
         this.getNextQuoteId()
@@ -306,58 +373,36 @@ export class OpenAIQuoteAgent {
       const companyContext = mcpContext.companies;
       const productContext = mcpContext.products;
       
-      // Step 2: Call OpenAI with structured outputs
-      const completion = await openai.chat.completions.create({
-        model: "gpt-5", 
+      // Step 4: Build prompt using prompt manager
+      const companyContextText = companyContext.map(c => `- ${c.name} (ID: ${c.id}, Industry: ${c.industry}, Region: ${c.region}, Segment: ${c.segment})
+  Historical Quotes: ${c.existingQuotes}, Avg Deal Size: $${c.averageDealSize?.toLocaleString() || 'N/A'}, Preferred Products: ${c.preferredProducts.join(', ') || 'None'}`).join('\n');
+
+      const accountExecutiveContextText = mcpContext.accountExecutives.map(ae => `- ${ae.name} (ID: ${ae.id}, Email: ${ae.email}, Region: ${ae.region})
+  Quote Count: ${ae.quoteCount}, Avg Deal Size: $${ae.averageDealSize?.toLocaleString() || 'N/A'}, Specialties: ${ae.specialties.join(', ') || 'None'}`).join('\n');
+
+      const productContextText = productContext.map(p => `- ${p.productFamily} (SKU: ${p.sku}, List Price: $${p.listPrice.toLocaleString()})
+  Target Segments: ${p.targetSegments.join(', ')}, Description: ${p.description}
+  Discount Ranges: ${p.commonDiscounts.map(d => `${d.segment}: ${d.minDiscount}-${d.maxDiscount}%`).join(', ')}`).join('\n');
+
+      const systemPrompt = promptManager.getPrompt('quote_processing_system', {
+        companyContext: companyContextText,
+        accountExecutiveContext: accountExecutiveContextText,
+        productContext: productContextText,
+        nextQuoteId,
+      });
+
+      // Step 5: Call OpenAI with structured outputs using enhanced client
+      aiLogger.info('Calling OpenAI API', {
+        correlationId,
+        model: config.model,
+      });
+
+      const completion = await openai.createChatCompletion({
+        model: config.model,
         messages: [
           {
             role: "system",
-            content: `You are an expert sales quote processing agent. Your task is to extract structured quote information from natural language input.
-
-COMPANY CONTEXT (from MCP Server):
-${companyContext.map(c => `- ${c.name} (ID: ${c.id}, Industry: ${c.industry}, Region: ${c.region}, Segment: ${c.segment})
-  Historical Quotes: ${c.existingQuotes}, Avg Deal Size: $${c.averageDealSize?.toLocaleString() || 'N/A'}, Preferred Products: ${c.preferredProducts.join(', ') || 'None'}`).join('\n')}
-
-ACCOUNT EXECUTIVE CONTEXT (from MCP Server):
-${mcpContext.accountExecutives.map(ae => `- ${ae.name} (ID: ${ae.id}, Email: ${ae.email}, Region: ${ae.region})
-  Quote Count: ${ae.quoteCount}, Avg Deal Size: $${ae.averageDealSize?.toLocaleString() || 'N/A'}, Specialties: ${ae.specialties.join(', ') || 'None'}`).join('\n')}
-
-PRODUCT CONTEXT (from MCP Server):
-${productContext.map(p => `- ${p.productFamily} (SKU: ${p.sku}, List Price: $${p.listPrice.toLocaleString()})
-  Target Segments: ${p.targetSegments.join(', ')}, Description: ${p.description}
-  Discount Ranges: ${p.commonDiscounts.map(d => `${d.segment}: ${d.minDiscount}-${d.maxDiscount}%`).join(', ')}`).join('\n')}
-
-PRICING INTELLIGENCE:
-- When multiple products are requested, include all of them in product_family using " + " (e.g., "Enterprise DLP + Email Protection") and reflect all matching SKUs.
-- Use historical data to suggest appropriate discounts
-- Consider company segment and deal size for pricing
-- Enterprise customers typically get 15-25% discount
-- Large deals (>$500k) may qualify for higher discounts
-- Renewals typically maintain similar discount levels
-
-CONTRACT TERMS:
-- Standard term: 12 months
-- Enterprise customers often prefer 24-36 month terms
-- Billing is typically annual upfront
-- Data residency defaults to "US East" unless specified
-
-QUOTE IDENTIFIER:
-- The next quote ID has been calculated as ${nextQuoteId} based on the latest quote in the system.
-- Use this exact ID (${nextQuoteId}) in the quote_id field.
-
-ACCOUNT TEAM GUIDANCE:
-- Match account executives using MCP context; when no match exists, set account_executive_id to null (not an empty string).
-
-Your task:
-1. Extract all relevant information from the input
-2. Match company names to existing companies using MCP context
-3. Calculate pricing based on product family, historical data, and discount guidelines
-4. Determine appropriate contract terms based on company segment
-5. Provide confidence scores for each field
-6. Generate a detailed chain of thought showing your reasoning
-7. Use MCP pricing recommendations when available
-
-Always use the exact company IDs from the MCP context when available. If a company is not found, set company_id to null but still extract the company name.`
+            content: systemPrompt
           },
           {
             role: "user",
@@ -372,14 +417,21 @@ Always use the exact company IDs from the MCP context when available. If a compa
             strict: true
           }
         }
+      }, {
+        useCache: true,
+        useDeduplication: true,
+        userId: options.userId,
+        organizationId: options.organizationId,
       });
 
       const parsedData = JSON.parse(completion.choices[0].message.content || '{}');
       parsedData.quote_id = nextQuoteId;
 
-      if (typeof parsedData.account_executive_id === "string" && parsedData.account_executive_id.trim() === "") {
-        parsedData.account_executive_id = null;
-      }
+      // Validate and normalize account_executive_id
+      parsedData.account_executive_id = this.normalizeAccountExecutiveId(
+        parsedData.account_executive_id,
+        mcpContext.accountExecutives
+      );
 
       this.consolidateProducts(parsedData, productContext);
 
@@ -497,8 +549,69 @@ Always use the exact company IDs from the MCP context when available. If a compa
       };
       
       if (parsedData.chain_of_thought) {
-        console.info('Quote processing chain of thought:', parsedData.chain_of_thought);
+        aiLogger.debug('Quote processing chain of thought', {
+          correlationId,
+          chainOfThought: parsedData.chain_of_thought,
+        });
       }
+
+      // Extract token usage from completion
+      const usage = completion.usage || {
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+      };
+
+      const estimatedCost = aiLogger.calculateTokenCost(
+        usage.prompt_tokens || 0,
+        usage.completion_tokens || 0,
+        config.model
+      );
+
+      // Audit logging
+      const outputText = JSON.stringify(parsedData);
+      const auditEntry = aiAudit.createAuditEntry(
+        'quote_processing',
+        input,
+        outputText,
+        config.model,
+        {
+          inputTokens: usage.prompt_tokens || 0,
+          outputTokens: usage.completion_tokens || 0,
+          totalTokens: usage.total_tokens || 0,
+          estimatedCost,
+        },
+        true,
+        {
+          userId: options.userId,
+          organizationId: options.organizationId,
+          metadata: {
+            quoteId: nextQuoteId,
+            companyName: parsedData.company_name,
+            confidence: extractedFields.confidence,
+          },
+        }
+      );
+      await aiAudit.logOperation(auditEntry);
+
+      const latency = Date.now() - startTime;
+
+      // Log success
+      aiLogger.info('Quote processing completed successfully', {
+        correlationId,
+        quoteId: nextQuoteId,
+        companyName: parsedData.company_name,
+        confidence: extractedFields.confidence,
+        latency,
+      }, {
+        inputTokens: usage.prompt_tokens || 0,
+        outputTokens: usage.completion_tokens || 0,
+        totalTokens: usage.total_tokens || 0,
+        estimatedCost,
+      }, {
+        latency,
+        success: true,
+      });
 
       return {
         quote: quoteData,
@@ -509,11 +622,109 @@ Always use the exact company IDs from the MCP context when available. If a compa
       };
       
     } catch (error) {
-      throw error;
+      const latency = Date.now() - startTime;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Audit log failure
+      const auditEntry = aiAudit.createAuditEntry(
+        'quote_processing',
+        input,
+        null,
+        config.model,
+        {
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          estimatedCost: 0,
+        },
+        false,
+        {
+          userId: options.userId,
+          organizationId: options.organizationId,
+          errorMessage,
+        }
+      );
+      await aiAudit.logOperation(auditEntry);
+
+      // Log error with context
+      aiLogger.error('Quote processing failed', error as Error, {
+        correlationId,
+        latency,
+        input: input.substring(0, 100), // Log first 100 chars for debugging
+      });
+
+      // Re-throw with enhanced context
+      if (error instanceof Error) {
+        error.message = `Quote processing failed: ${error.message}`;
+        throw error;
+      }
+      throw new Error(`Quote processing failed: ${errorMessage}`);
     }
   }
   
   
+  /**
+   * Normalize account executive ID - convert name to UUID or set to null
+   */
+  private static normalizeAccountExecutiveId(
+    accountExecutiveId: unknown,
+    accountExecutives: Array<{ id: string; name: string }>
+  ): string | null {
+    // If null or undefined, return null
+    if (accountExecutiveId === null || accountExecutiveId === undefined) {
+      return null;
+    }
+
+    // If not a string, return null
+    if (typeof accountExecutiveId !== 'string') {
+      return null;
+    }
+
+    const trimmed = accountExecutiveId.trim();
+
+    // If empty string, return null
+    if (trimmed === '') {
+      return null;
+    }
+
+    // Check if it's a valid UUID format
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (uuidRegex.test(trimmed)) {
+      // It's a valid UUID, check if it exists in the account executives
+      const exists = accountExecutives.some(ae => ae.id === trimmed);
+      return exists ? trimmed : null;
+    }
+
+    // It's not a UUID, try to match by name
+    const normalizedInput = trimmed.toLowerCase().replace(/^\/+/, ''); // Remove leading slashes
+    
+    // Try exact match first
+    const exactMatch = accountExecutives.find(
+      ae => ae.name.toLowerCase() === normalizedInput
+    );
+    if (exactMatch) {
+      return exactMatch.id;
+    }
+
+    // Try partial match
+    const partialMatch = accountExecutives.find(
+      ae => ae.name.toLowerCase().includes(normalizedInput) || 
+            normalizedInput.includes(ae.name.toLowerCase())
+    );
+    if (partialMatch) {
+      return partialMatch.id;
+    }
+
+    // No match found, return null
+    aiLogger.warn('Account executive not found in MCP context', {
+      correlationId: aiLogger.getCorrelationId(),
+      providedValue: trimmed,
+      availableExecutives: accountExecutives.map(ae => ae.name),
+    });
+
+    return null;
+  }
+
   /**
    * Validate the parsed data from OpenAI
    */

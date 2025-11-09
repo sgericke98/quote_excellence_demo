@@ -3,6 +3,8 @@ import type { Database } from '@/integrations/supabase/types';
 import { createClient } from '@supabase/supabase-js';
 import { OpenAIQuoteAgent } from '@/lib/openai-quote-agent';
 import { MCPServer } from '@/lib/mcp-server';
+import { aiLogger } from '@/lib/ai-logger';
+import { aiRateLimiter } from '@/lib/ai-rate-limiter';
 
 type QuoteInsert = Database['public']['Tables']['quotes']['Insert'];
 
@@ -15,22 +17,39 @@ const supabase = createClient<Database>(supabaseUrl, supabaseKey);
 const mockQuotes: any[] = [];
 
 // AI Agent processing function using OpenAI with structured outputs
-async function processNaturalLanguageInput(text: string) {
+async function processNaturalLanguageInput(
+  text: string,
+  options: {
+    userId?: string;
+    organizationId?: string;
+    ipAddress?: string;
+  } = {}
+) {
+  const correlationId = aiLogger.generateCorrelationId();
+  
   try {
-    console.log('🔍 Text:', text);
-    console.log('🤖 Processing natural language input with OpenAI agent...');
+    aiLogger.info('Processing natural language input with OpenAI agent', {
+      correlationId,
+      inputLength: text.length,
+    });
     
-    // Use the OpenAI Quote Agent with structured outputs
-    const result = await OpenAIQuoteAgent.processQuoteInput(text);
+    // Use the OpenAI Quote Agent with structured outputs (now includes all enterprise features)
+    const result = await OpenAIQuoteAgent.processQuoteInput(text, options);
     
-    console.log('✅ OpenAI agent processed quote successfully');
-    console.log(`📊 Fields extracted: ${result.extractedFields.found.length}/${result.extractedFields.found.length + result.extractedFields.missing.length}`);
-    console.log(`🎯 Confidence: ${result.extractedFields.confidence}%`);
+    aiLogger.info('OpenAI agent processed quote successfully', {
+      correlationId,
+      quoteId: result.quote.id,
+      fieldsExtracted: result.extractedFields.found.length,
+      totalFields: result.extractedFields.found.length + result.extractedFields.missing.length,
+      confidence: result.extractedFields.confidence,
+    });
     
     return result;
     
   } catch (error) {
-    console.error('OpenAI Agent processing error:', error);
+    aiLogger.error('OpenAI Agent processing error', error as Error, {
+      correlationId,
+    });
     throw error;
   }
 }
@@ -56,17 +75,67 @@ function extractDateFromText(text: string): string | null {
 }
 
 export async function POST(request: NextRequest) {
+  const correlationId = aiLogger.generateCorrelationId();
+  const ipAddress = request.headers.get('x-forwarded-for') || 
+                    request.headers.get('x-real-ip') || 
+                    'unknown';
+  
   try {
     const body = await request.json();
     
+    // Extract user context (if available from auth)
+    const userId = body.userId || undefined;
+    const organizationId = body.organizationId || undefined;
+    
     // Check if this is agent processing mode
     if (body.mode === 'agent_processing' && body.natural_language_input) {
-      const result = await processNaturalLanguageInput(body.natural_language_input);
+      // Rate limiting check
+      const rateLimitResult = aiRateLimiter.checkRateLimit({
+        userId,
+        organizationId,
+        ipAddress,
+      });
+
+      if (!rateLimitResult.allowed) {
+        aiLogger.warn('Rate limit exceeded in API route', {
+          correlationId,
+          userId,
+          ipAddress,
+          remaining: rateLimitResult.remaining,
+          limit: rateLimitResult.limit,
+        });
+
+        return NextResponse.json(
+          {
+            error: 'Rate limit exceeded',
+            message: `Too many requests. Please try again after ${new Date(rateLimitResult.resetAt).toISOString()}`,
+            resetAt: rateLimitResult.resetAt,
+            remaining: rateLimitResult.remaining,
+            limit: rateLimitResult.limit,
+          },
+          {
+            status: 429,
+            headers: {
+              'X-RateLimit-Limit': rateLimitResult.limit.toString(),
+              'X-RateLimit-Remaining': rateLimitResult.remaining.toString(),
+              'X-RateLimit-Reset': rateLimitResult.resetAt.toString(),
+            },
+          }
+        );
+      }
+
+      const result = await processNaturalLanguageInput(body.natural_language_input, {
+        userId,
+        organizationId,
+        ipAddress,
+      });
       
       // Insert quote into Supabase database with status 'draft'
       try {
-        console.log('🔍 About to insert quote data:', JSON.stringify(result.quote, null, 2));
-        console.log('🔍 Company ID in quote data:', result.quote.company_id);
+        aiLogger.info('Inserting quote into database', {
+          correlationId,
+          quoteId: result.quote.id,
+        });
         
         const { data, error } = await supabase
           .from('quotes')
@@ -75,17 +144,18 @@ export async function POST(request: NextRequest) {
           .single();
 
         if (error) {
-          console.error('Supabase insert error:', error);
+          aiLogger.error('Supabase insert error', error, {
+            correlationId,
+            quoteId: result.quote.id,
+          });
           throw new Error(`Failed to save quote to database: ${error.message}`);
         }
 
-        console.log('✅ Quote inserted successfully:', data);
-        console.log('🔍 Company ID in inserted data:', data.company_id);
-
-        console.log(`🤖 OpenAI Agent processed quote: ${result.quote.id}`);
-        console.log(`📊 Fields extracted: ${result.extractedFields.found.length}/${result.extractedFields.found.length + result.extractedFields.missing.length}`);
-        console.log(`🎯 Confidence: ${result.extractedFields.confidence}%`);
-        console.log(`💾 Quote saved to Supabase with status: draft`);
+        aiLogger.info('Quote inserted successfully', {
+          correlationId,
+          quoteId: result.quote.id,
+          databaseId: data.id,
+        });
         
         return NextResponse.json({
           message: 'Quote processed successfully by OpenAI agent with structured outputs and saved to database',
@@ -93,22 +163,38 @@ export async function POST(request: NextRequest) {
           extractedFields: result.extractedFields,
           chainOfThought: result.chainOfThought,
           databaseId: data.id,
-          agentType: 'OpenAI GPT-4o with Structured Outputs',
+          correlationId,
+          agentType: 'OpenAI with Enterprise Features',
           mcpContext: 'MCP Server provided contextual data for enhanced processing',
           note: 'Quote saved to Supabase with status: draft (processed by OpenAI agent)'
-        }, { status: 201 });
+        }, { 
+          status: 201,
+          headers: {
+            'X-Correlation-ID': correlationId,
+          },
+        });
 
       } catch (dbError) {
-        console.error('Database error:', dbError);
+        aiLogger.error('Database error', dbError as Error, {
+          correlationId,
+          quoteId: result.quote.id,
+        });
+        
         return NextResponse.json({
           error: 'Failed to save quote to database',
           details: dbError instanceof Error ? dbError.message : 'Unknown error',
+          correlationId,
           quote: result.quote,
           extractedFields: result.extractedFields,
           chainOfThought: result.chainOfThought,
-          agentType: 'OpenAI GPT-4o with Structured Outputs',
+          agentType: 'OpenAI with Enterprise Features',
           note: 'Quote processed by OpenAI agent but not saved to database due to error'
-        }, { status: 500 });
+        }, { 
+          status: 500,
+          headers: {
+            'X-Correlation-ID': correlationId,
+          },
+        });
       }
     }
     
@@ -211,10 +297,28 @@ export async function POST(request: NextRequest) {
     );
 
   } catch (error) {
-    console.error('Error in POST /api/new-quote:', error);
+    aiLogger.error('Error in POST /api/new-quote', error as Error, {
+      correlationId,
+      ipAddress,
+    });
+    
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    const statusCode = errorMessage.includes('Rate limit') ? 429 :
+                       errorMessage.includes('Security') ? 400 :
+                       errorMessage.includes('Validation') ? 400 : 500;
+    
     return NextResponse.json(
-      { error: 'Internal server error', details: error instanceof Error ? error.message : 'Unknown error' },
-      { status: 500 }
+      { 
+        error: 'Internal server error', 
+        details: errorMessage,
+        correlationId,
+      },
+      { 
+        status: statusCode,
+        headers: {
+          'X-Correlation-ID': correlationId,
+        },
+      }
     );
   }
 }

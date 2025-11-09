@@ -393,6 +393,102 @@ export type Database = {
           },
         ]
       }
+      ai_operations: {
+        Row: {
+          id: string
+          user_id: string | null
+          organization_id: string | null
+          operation_type: Database["public"]["Enums"]["ai_operation_type"]
+          input_hash: string
+          output_hash: string | null
+          model: string
+          input_tokens: number
+          output_tokens: number
+          total_tokens: number
+          estimated_cost: number
+          success: boolean
+          error_message: string | null
+          correlation_id: string
+          metadata: Json
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string | null
+          organization_id?: string | null
+          operation_type: Database["public"]["Enums"]["ai_operation_type"]
+          input_hash: string
+          output_hash?: string | null
+          model: string
+          input_tokens?: number
+          output_tokens?: number
+          total_tokens?: number
+          estimated_cost?: number
+          success?: boolean
+          error_message?: string | null
+          correlation_id: string
+          metadata?: Json
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string | null
+          organization_id?: string | null
+          operation_type?: Database["public"]["Enums"]["ai_operation_type"]
+          input_hash?: string
+          output_hash?: string | null
+          model?: string
+          input_tokens?: number
+          output_tokens?: number
+          total_tokens?: number
+          estimated_cost?: number
+          success?: boolean
+          error_message?: string | null
+          correlation_id?: string
+          metadata?: Json
+          created_at?: string
+        }
+        Relationships: []
+      }
+      ai_usage_metrics: {
+        Row: {
+          id: string
+          user_id: string | null
+          organization_id: string | null
+          operation_type: string
+          model: string
+          input_tokens: number
+          output_tokens: number
+          total_tokens: number
+          estimated_cost: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string | null
+          organization_id?: string | null
+          operation_type: string
+          model: string
+          input_tokens?: number
+          output_tokens?: number
+          total_tokens?: number
+          estimated_cost?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string | null
+          organization_id?: string | null
+          operation_type?: string
+          model?: string
+          input_tokens?: number
+          output_tokens?: number
+          total_tokens?: number
+          estimated_cost?: number
+          created_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -437,6 +533,7 @@ export type Database = {
       quote_status: "auto-accept" | "auto-fail" | "flag-review" | "draft"
       validation_rule_status: "draft" | "active" | "archived"
       validation_status: "passed" | "failed" | "warning"
+      ai_operation_type: "quote_processing" | "rule_authoring" | "validation" | "other"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -570,6 +667,7 @@ export const Constants = {
       quote_status: ["auto-accept", "auto-fail", "flag-review", "draft"],
       validation_rule_status: ["draft", "active", "archived"],
       validation_status: ["passed", "failed", "warning"],
+      ai_operation_type: ["quote_processing", "rule_authoring", "validation", "other"],
     },
   },
 } as const

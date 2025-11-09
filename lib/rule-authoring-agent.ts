@@ -1,7 +1,13 @@
 import type { Database } from "@/integrations/supabase/types";
 import { SupabaseService } from "./supabase-service";
 import { ValidationService, type RuleConfig, type RuleType, type ValidationStatus } from "./validation-service";
-import { getOpenAIClient } from "./openai-client";
+import { getEnhancedOpenAIClient } from "./openai-client";
+import { aiLogger } from './ai-logger';
+import { aiSecurity } from './ai-security';
+import { aiRateLimiter } from './ai-rate-limiter';
+import { promptManager } from './prompt-manager';
+import { aiAudit } from './ai-audit';
+import { getAIConfig } from './ai-config';
 
 type ValidationRuleStatus = Database["public"]["Enums"]["validation_rule_status"];
 type ValidationRuleRow = Database["public"]["Tables"]["validation_rules"]["Row"];
@@ -204,19 +210,61 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
     : { ...config };
 
   if (ruleType === "numeric_thresholds") {
-    if (!working.field_path) {
-      if (typeof working.field === "string") {
-        working.field_path = working.field;
-      } else if (Array.isArray(working.field_paths) && working.field_paths.length > 0) {
-        const candidate = working.field_paths[0];
-        if (typeof candidate === "string") {
-          working.field_path = candidate;
+    // Handle nested structure: { fields: [{ field: "...", thresholds: [...] }] }
+    if (Array.isArray(working.fields) && working.fields.length > 0) {
+      const firstField = working.fields[0];
+      if (typeof firstField === 'object' && firstField !== null) {
+        const fieldObj = firstField as Record<string, unknown>;
+        if (typeof fieldObj.field === 'string' && fieldObj.field.trim().length > 0) {
+          working.field_path = fieldObj.field.trim();
+        }
+        if (Array.isArray(fieldObj.thresholds)) {
+          working.thresholds = fieldObj.thresholds;
         }
       }
     }
+    
+    if (!working.field_path) {
+      if (typeof working.field === "string" && working.field.trim().length > 0) {
+        working.field_path = working.field.trim();
+      } else if (Array.isArray(working.field_paths) && working.field_paths.length > 0) {
+        const candidate = working.field_paths[0];
+        if (typeof candidate === "string" && candidate.trim().length > 0) {
+          working.field_path = candidate.trim();
+        }
+      } else if (typeof working.field_name === "string" && working.field_name.trim().length > 0) {
+        working.field_path = working.field_name.trim();
+      }
+      
+      // If still no field_path, log warning and throw helpful error
+      const fieldPathValue = working.field_path;
+      if (!fieldPathValue || typeof fieldPathValue !== 'string' || fieldPathValue.trim().length === 0) {
+        aiLogger.error('numeric_thresholds rule missing required field_path', undefined, {
+          correlationId: aiLogger.getCorrelationId(),
+          config: JSON.stringify(working).substring(0, 300),
+        });
+        throw new Error(
+          `numeric_thresholds rule requires a field_path. ` +
+          `Available fields: ${AVAILABLE_FIELDS.map(f => f.field).join(', ')}. ` +
+          `Config received: ${JSON.stringify(working).substring(0, 200)}`
+        );
+      }
+    }
 
-    if (!Array.isArray(working.thresholds) && Array.isArray(working.threshold)) {
-      working.thresholds = working.threshold;
+    // Ensure thresholds is an array - try multiple possible field names
+    if (!Array.isArray(working.thresholds)) {
+      if (Array.isArray(working.threshold)) {
+        working.thresholds = working.threshold;
+      } else if (Array.isArray(working.thresholds_array)) {
+        working.thresholds = working.thresholds_array;
+      } else {
+        // If no thresholds found, create an empty array (will be validated later)
+        aiLogger.warn('numeric_thresholds rule missing thresholds array, creating empty array', {
+          correlationId: aiLogger.getCorrelationId(),
+          config: JSON.stringify(working).substring(0, 200),
+        });
+        working.thresholds = [];
+      }
     }
 
     if (Array.isArray(working.thresholds)) {
@@ -484,64 +532,117 @@ function sanitizeRuleConfig(ruleType: RuleType, config: Record<string, unknown>)
 export class RuleAuthoringAgent {
   static async createRuleFromText(
     instruction: string,
-    options?: AuthorRuleOptions
+    options?: AuthorRuleOptions & {
+      userId?: string;
+      organizationId?: string;
+      ipAddress?: string;
+    }
   ): Promise<RuleAuthoringResult> {
+    const startTime = Date.now();
+    const correlationId = aiLogger.generateCorrelationId();
+    const config = getAIConfig();
+    const openai = getEnhancedOpenAIClient();
+
     if (!instruction || instruction.trim().length === 0) {
       throw new Error("Instruction text is required");
     }
 
-    const categories = await SupabaseService.getValidationCategories();
-    const categorySummary = categories
-      .map((category) => `- ${category.name} (key: ${category.key})`)
-      .join("\n");
+    try {
+      // Step 1: Security validation
+      aiLogger.info('Validating rule authoring input security', {
+        correlationId,
+        operationType: 'rule_authoring',
+      });
 
-    const completion = await getOpenAIClient().chat.completions.create({
-      model: "gpt-5",
-      messages: [
-        {
-          role: "system",
-          content: [
-            "You are a validation rule authoring assistant.",
-            "Transform natural language policy statements into structured validation rule configurations.",
-            "Allowed rule types: presence, all_presence, numeric_min, numeric_thresholds, value_match, multi_numeric_min.",
-            "Each rule must include clear pass/fail/warning messaging and reference data fields available in the quote data model.",
-            "Use the existing categories when possible. Categories currently defined:",
-            categorySummary,
-            "For messages include helpful tokens like {{value}}, {{missing}}, or {{threshold}}.",
-            "When recommending numeric thresholds include rationale in metadata.rationale.",
-            "CRITICAL: For numeric_thresholds rules, you MUST provide complete coverage:",
-            "- If flagging values 'above X', you MUST also include a threshold for values <= X that returns 'passed' status",
-            "- If flagging values 'below X', you MUST also include a threshold for values >= X that returns 'passed' status",
-            "- Example: To flag discounts above 20%, create: [max:20 status:'passed'], [min:20 inclusive_min:false status:'warning']",
-            "- NEVER create a threshold with only 'min' and no complementary 'max' threshold - this causes ALL values to be flagged",
-            "CRITICAL: For conditional rules that apply ONLY when a quote has MULTIPLE PRODUCTS:",
-            "- ANY rule mentioning 'mixed products', 'subscription with non-subscription', 'combined products', 'multiple products', 'product combinations', or similar MUST include metadata.requires_mixed_products: true",
-            "- Keywords that indicate this: 'with', 'when combined', 'mixed', 'subscription products with', 'non-subscription products combined with'",
-            "- These rules should ONLY apply when product_family contains multiple products separated by '+'",
-            "- ALWAYS add: metadata: { requires_mixed_products: true, skip_message: 'Rule applies only to quotes with multiple products' }",
-            "- Example: 'Do not allow subscription products with non-subscription products that have > 10% discount' MUST have metadata.requires_mixed_products: true",
-            "- Without this flag, the rule will incorrectly apply to ALL quotes, not just mixed-product quotes",
-            "- If the user prompt mentions ANY combination of product types (subscription/non-subscription, etc.), you MUST set requires_mixed_products: true",
-            "Default status should be 'draft' unless explicitly instructed otherwise.",
-            "Only reference fields from this list:",
-            AVAILABLE_FIELDS.map((field) => `- ${field.field}: ${field.description}`).join("\n"),
-            "Return data using the provided JSON schema without additional commentary."
-          ].join("\n")
-        },
-        {
-          role: "user",
-          content: instruction.trim()
-        }
-      ],
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "rule_authoring",
-          schema: RULE_SCHEMA,
-          strict: true
+      const securityCheck = aiSecurity.validateInput(instruction, {
+        allowPII: false,
+        strictMode: false,
+      });
+
+      if (!securityCheck.safe) {
+        const errorMessage = `Security validation failed: ${securityCheck.issues.map(i => i.message).join(', ')}`;
+        const securityError = new Error(errorMessage);
+        aiLogger.error(errorMessage, securityError, {
+          correlationId,
+          issues: securityCheck.issues,
+        });
+        
+        if (securityCheck.sanitizedInput) {
+          instruction = securityCheck.sanitizedInput;
+          aiLogger.warn('Using sanitized input', {
+            correlationId,
+          });
+        } else {
+          throw new Error(errorMessage);
         }
       }
-    });
+
+      // Step 2: Rate limiting
+      const rateLimitResult = aiRateLimiter.checkRateLimit({
+        userId: options?.userId,
+        organizationId: options?.organizationId,
+        ipAddress: options?.ipAddress,
+      });
+
+      if (!rateLimitResult.allowed) {
+        const error = new Error(`Rate limit exceeded. Reset at: ${new Date(rateLimitResult.resetAt).toISOString()}`);
+        aiLogger.error('Rate limit exceeded', error, {
+          correlationId,
+          remaining: rateLimitResult.remaining,
+          limit: rateLimitResult.limit,
+        });
+        throw error;
+      }
+
+      // Step 3: Get categories and build prompt
+      aiLogger.info('Fetching validation categories', {
+        correlationId,
+      });
+
+      const categories = await SupabaseService.getValidationCategories();
+      const categorySummary = categories
+        .map((category) => `- ${category.name} (key: ${category.key})`)
+        .join("\n");
+
+      const availableFieldsText = AVAILABLE_FIELDS.map((field) => `- ${field.field}: ${field.description}`).join("\n");
+
+      const systemPrompt = promptManager.getPrompt('rule_authoring_system', {
+        categorySummary,
+        availableFields: availableFieldsText,
+      });
+
+      // Step 4: Call OpenAI with structured outputs using enhanced client
+      aiLogger.info('Calling OpenAI API for rule authoring', {
+        correlationId,
+        model: config.model,
+      });
+
+      const completion = await openai.createChatCompletion({
+        model: config.model,
+        messages: [
+          {
+            role: "system",
+            content: systemPrompt
+          },
+          {
+            role: "user",
+            content: instruction.trim()
+          }
+        ],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "rule_authoring",
+            schema: RULE_SCHEMA,
+            strict: true
+          }
+        }
+      }, {
+        useCache: true,
+        useDeduplication: true,
+        userId: options?.userId,
+        organizationId: options?.organizationId,
+      });
 
     const content = completion.choices[0]?.message?.content;
     if (!content) {
@@ -562,23 +663,140 @@ export class RuleAuthoringAgent {
     let parsedRuleConfig: Record<string, unknown>;
     if (typeof parsed.rule_config === "string") {
       try {
-        parsedRuleConfig = JSON.parse(parsed.rule_config) as Record<string, unknown>;
+        // Clean the JSON string - remove any trailing characters or markdown code blocks
+        let cleanedConfig = parsed.rule_config.trim();
+        
+        // Remove markdown code blocks if present
+        cleanedConfig = cleanedConfig.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+        
+        // Try to extract JSON if it's embedded in other text
+        // First try to find a complete JSON object or array
+        let jsonMatch = cleanedConfig.match(/^(\{[\s\S]*\}|\[[\s\S]*\])/);
+        
+        if (!jsonMatch) {
+          // Try to find JSON anywhere in the string
+          jsonMatch = cleanedConfig.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+        }
+        
+        if (jsonMatch) {
+          cleanedConfig = jsonMatch[0];
+          
+          // Try to fix incomplete JSON by finding the matching closing bracket/brace
+          let openCount = 0;
+          let closeCount = 0;
+          let lastValidIndex = cleanedConfig.length;
+          
+          for (let i = 0; i < cleanedConfig.length; i++) {
+            if (cleanedConfig[i] === '{' || cleanedConfig[i] === '[') {
+              openCount++;
+            } else if (cleanedConfig[i] === '}' || cleanedConfig[i] === ']') {
+              closeCount++;
+              if (closeCount === openCount) {
+                lastValidIndex = i + 1;
+                break;
+              }
+            }
+          }
+          
+          // If we found a complete JSON structure, use only that part
+          if (openCount === closeCount && lastValidIndex < cleanedConfig.length) {
+            cleanedConfig = cleanedConfig.substring(0, lastValidIndex);
+          } else if (openCount > closeCount) {
+            // JSON is incomplete, try to close it
+            const firstChar = cleanedConfig[0];
+            const closingChar = firstChar === '[' ? ']' : '}';
+            cleanedConfig = cleanedConfig + closingChar.repeat(openCount - closeCount);
+          }
+        }
+        
+        // Parse the cleaned JSON
+        const parsedConfig = JSON.parse(cleanedConfig);
+        
+        // If it's an array, we might need to wrap it or handle it differently
+        // For rule_config, we expect an object, so if we get an array, log a warning
+        if (Array.isArray(parsedConfig)) {
+          aiLogger.warn('rule_config is an array, expected object', {
+            correlationId,
+            ruleType: parsed.rule_type,
+            arrayLength: parsedConfig.length,
+          });
+          // Try to convert array to object format if it looks like thresholds
+          if (parsedConfig.length > 0 && typeof parsedConfig[0] === 'object' && parsedConfig[0] !== null && 'field' in parsedConfig[0]) {
+            // This looks like a thresholds array, wrap it properly
+            parsedRuleConfig = {
+              field_path: (parsedConfig[0] as Record<string, unknown>).field || 'unknown',
+              thresholds: parsedConfig,
+            } as Record<string, unknown>;
+          } else {
+            parsedRuleConfig = { value: parsedConfig } as Record<string, unknown>;
+          }
+        } else {
+          parsedRuleConfig = parsedConfig as Record<string, unknown>;
+        }
+        
+        aiLogger.debug('Successfully parsed rule_config JSON', {
+          correlationId,
+          ruleType: parsed.rule_type,
+        });
       } catch (error) {
-        throw new Error(`Failed to parse rule_config JSON: ${(error as Error).message}`);
+        aiLogger.error('Failed to parse rule_config JSON', error as Error, {
+          correlationId,
+          ruleType: parsed.rule_type,
+          rawRuleConfig: parsed.rule_config.substring(0, 500), // Log first 500 chars for debugging
+        });
+        
+        // Try to provide a helpful error message
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `Failed to parse rule_config JSON: ${errorMessage}. ` +
+          `Raw value (first 200 chars): ${parsed.rule_config.substring(0, 200)}`
+        );
       }
     } else {
       parsedRuleConfig = parsed.rule_config;
     }
 
     let parsedMetadata: Record<string, unknown> | undefined;
-    if (typeof parsed.metadata === "string") {
-      try {
-        parsedMetadata = JSON.parse(parsed.metadata) as Record<string, unknown>;
-      } catch (error) {
-        throw new Error(`Failed to parse metadata JSON: ${(error as Error).message}`);
+    const metadataValue = parsed.metadata as string | Record<string, unknown> | null | undefined;
+    if (metadataValue !== null && metadataValue !== undefined) {
+      if (typeof metadataValue === "string") {
+        const metadataString = metadataValue; // Store as string type
+        try {
+          // Clean the JSON string - remove any trailing characters or markdown code blocks
+          let cleanedMetadata = metadataString.trim();
+          
+          // Remove markdown code blocks if present
+          cleanedMetadata = cleanedMetadata.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+          
+          // Try to extract JSON if it's embedded in other text
+          const jsonMatch = cleanedMetadata.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            cleanedMetadata = jsonMatch[0];
+          }
+          
+          // Parse the cleaned JSON
+          parsedMetadata = JSON.parse(cleanedMetadata) as Record<string, unknown>;
+          
+          aiLogger.debug('Successfully parsed metadata JSON', {
+            correlationId,
+          });
+        } catch (error) {
+          aiLogger.error('Failed to parse metadata JSON', error as Error, {
+            correlationId,
+            rawMetadata: metadataString.substring(0, 500), // Log first 500 chars for debugging
+          });
+          
+          // Try to provide a helpful error message
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `Failed to parse metadata JSON: ${errorMessage}. ` +
+            `Raw value (first 200 chars): ${metadataString.substring(0, 200)}`
+          );
+        }
+      } else {
+        // It's already an object
+        parsedMetadata = metadataValue as Record<string, unknown>;
       }
-    } else if (parsed.metadata) {
-      parsedMetadata = parsed.metadata;
     }
 
     const sanitizedConfig = sanitizeRuleConfig(parsed.rule_type, parsedRuleConfig);
@@ -657,6 +875,64 @@ export class RuleAuthoringAgent {
 
     // Cache is automatically cleared by SupabaseService.updateValidationRule/createValidationRule
 
+      // Extract token usage from completion
+      const usage = completion.usage || {
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+      };
+
+      const estimatedCost = aiLogger.calculateTokenCost(
+        usage.prompt_tokens || 0,
+        usage.completion_tokens || 0,
+        config.model
+      );
+
+      // Audit logging
+      const outputText = JSON.stringify(parsed);
+      const auditEntry = aiAudit.createAuditEntry(
+        'rule_authoring',
+        instruction,
+        outputText,
+        config.model,
+        {
+          inputTokens: usage.prompt_tokens || 0,
+          outputTokens: usage.completion_tokens || 0,
+          totalTokens: usage.total_tokens || 0,
+          estimatedCost,
+        },
+        true,
+        {
+          userId: options?.userId,
+          organizationId: options?.organizationId,
+          metadata: {
+            ruleName: parsed.name,
+            ruleType: parsed.rule_type,
+            created,
+          },
+        }
+      );
+      await aiAudit.logOperation(auditEntry);
+
+      const latency = Date.now() - startTime;
+
+      // Log success
+      aiLogger.info('Rule authoring completed successfully', {
+        correlationId,
+        ruleName: parsed.name,
+        ruleType: parsed.rule_type,
+        created,
+        latency,
+      }, {
+        inputTokens: usage.prompt_tokens || 0,
+        outputTokens: usage.completion_tokens || 0,
+        totalTokens: usage.total_tokens || 0,
+        estimatedCost,
+      }, {
+        latency,
+        success: true,
+      });
+
     return {
       rule: record,
       category: categoryRecord,
@@ -664,5 +940,44 @@ export class RuleAuthoringAgent {
       normalizedConfig,
       raw: parsed,
     };
+    } catch (error) {
+      const latency = Date.now() - startTime;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Audit log failure
+      const auditEntry = aiAudit.createAuditEntry(
+        'rule_authoring',
+        instruction,
+        null,
+        config.model,
+        {
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          estimatedCost: 0,
+        },
+        false,
+        {
+          userId: options?.userId,
+          organizationId: options?.organizationId,
+          errorMessage,
+        }
+      );
+      await aiAudit.logOperation(auditEntry);
+
+      // Log error with context
+      aiLogger.error('Rule authoring failed', error as Error, {
+        correlationId,
+        latency,
+        instruction: instruction.substring(0, 100), // Log first 100 chars for debugging
+      });
+
+      // Re-throw with enhanced context
+      if (error instanceof Error) {
+        error.message = `Rule authoring failed: ${error.message}`;
+        throw error;
+      }
+      throw new Error(`Rule authoring failed: ${errorMessage}`);
+    }
   }
 }
