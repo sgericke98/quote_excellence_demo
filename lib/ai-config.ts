@@ -6,7 +6,7 @@ import { z } from 'zod';
  */
 const AIConfigSchema = z.object({
   // Model Configuration
-  model: z.string().default('gpt-5'),
+  model: z.string().default('gpt-5-mini'),
   fallbackModel: z.string().default('gpt-5-mini'),
   
   // Retry Configuration
@@ -16,7 +16,9 @@ const AIConfigSchema = z.object({
   retryMultiplier: z.coerce.number().min(1).max(5).default(2),
   
   // Timeout Configuration
-  requestTimeout: z.coerce.number().int().min(1000).default(60000),
+  // Increased default timeout to 4 minutes (240000ms) to handle complex quote processing
+  // This should be slightly less than the Next.js route maxDuration (300s = 5min)
+  requestTimeout: z.coerce.number().int().min(1000).default(240000),
   connectionTimeout: z.coerce.number().int().min(1000).default(10000),
   
   // Circuit Breaker Configuration

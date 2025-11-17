@@ -6,6 +6,10 @@ import { MCPServer } from '@/lib/mcp-server';
 import { aiLogger } from '@/lib/ai-logger';
 import { aiRateLimiter } from '@/lib/ai-rate-limiter';
 
+// Set maximum duration for this route (5 minutes for Vercel Pro/Enterprise)
+// This allows the OpenAI API call to complete even if it takes longer
+export const maxDuration = 300; // 5 minutes in seconds
+
 type QuoteInsert = Database['public']['Tables']['quotes']['Insert'];
 
 // Initialize Supabase client
