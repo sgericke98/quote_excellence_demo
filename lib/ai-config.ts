@@ -7,6 +7,7 @@ import { z } from 'zod';
 const AIConfigSchema = z.object({
   // Model Configuration
   model: z.string().default('gpt-5-mini'),
+  ruleAuthoringModel: z.string().default('gpt-5.1'),
   fallbackModel: z.string().default('gpt-5-mini'),
   
   // Retry Configuration
@@ -76,6 +77,7 @@ export function getAIConfig(): AIConfig {
 
   const rawConfig = {
     model: process.env.OPENAI_MODEL,
+    ruleAuthoringModel: process.env.OPENAI_RULE_AUTHORING_MODEL,
     fallbackModel: process.env.OPENAI_FALLBACK_MODEL,
     maxRetries: process.env.OPENAI_MAX_RETRIES,
     initialRetryDelay: process.env.OPENAI_INITIAL_RETRY_DELAY,

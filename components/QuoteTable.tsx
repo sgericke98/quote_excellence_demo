@@ -3,9 +3,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { CheckCircle2, AlertCircle, XCircle, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import type { QuoteStatus } from "@/components/QuoteCard";
-import { useState, useMemo, useEffect, type MouseEvent } from "react";
-import { ValidationService } from "@/lib/validation-service";
-import { SupabaseService } from "@/lib/supabase-service";
+import { useState, useMemo, type MouseEvent } from "react";
 
 interface Quote {
   id: string;
@@ -68,59 +66,11 @@ const creationStatusConfig: Record<Quote['creationStatus'], { label: string; bad
 
 export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onApproveQuote }: QuoteTableProps) => {
   const [currentPage, setCurrentPage] = useState(1);
-  const [dynamicValidationData, setDynamicValidationData] = useState<Record<string, { status: QuoteStatus; passed: number; total: number }>>({});
-  const [isCalculatingValidations, setIsCalculatingValidations] = useState(false);
   const [approvingQuoteId, setApprovingQuoteId] = useState<string | null>(null);
 
-  // Calculate real validation data for all quotes
-  useEffect(() => {
-    const calculateValidationData = async () => {
-      setIsCalculatingValidations(true);
-
-      const validationData: Record<string, { status: QuoteStatus; passed: number; total: number }> = {};
-
-      for (const quote of quotes) {
-        try {
-          // Get full quote data
-          const fullQuoteData = await SupabaseService.getQuoteById(quote.id);
-          if (fullQuoteData) {
-            // Calculate real validation results
-            const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
-            const summary = ValidationService.getValidationSummary(validationResults);
-            const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
-
-            validationData[quote.id] = {
-              status: calculatedStatus,
-              passed: summary.passed,
-              total: summary.total
-            };
-          }
-        } catch (error) {
-          console.error(`Error calculating validation for quote ${quote.id}:`, error);
-          // Fallback to original data
-          validationData[quote.id] = {
-            status: quote.status,
-            passed: quote.validationsPassed,
-            total: quote.totalValidations
-          };
-        }
-      }
-
-      setDynamicValidationData(validationData);
-      setIsCalculatingValidations(false);
-    };
-
-    if (quotes.length > 0) {
-      calculateValidationData();
-    } else {
-      setDynamicValidationData({});
-    }
-  }, [quotes]);
-
-
-  // Get dynamic validation data for a quote
-  const getDynamicValidationData = (quote: Quote) => {
-    return dynamicValidationData[quote.id] || {
+  // Use the stored validation data from the quote (no recalculation)
+  const getValidationData = (quote: Quote) => {
+    return {
       status: quote.status,
       passed: quote.validationsPassed,
       total: quote.totalValidations
@@ -179,19 +129,6 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
   
   return (
     <>
-      {/* Full-page loader for validations */}
-      {isCalculatingValidations && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <h2 className="text-2xl font-bold mb-2">Calculating Validations</h2>
-            <p className="text-muted-foreground">
-              Processing dynamic validation calculations for all quotes...
-            </p>
-          </div>
-        </div>
-      )}
-      
       <div className="border rounded-lg bg-card">
       <div className="flex items-center justify-between p-4 border-b">
         <p className="text-sm text-muted-foreground">
@@ -281,10 +218,10 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
           </thead>
           <tbody>
             {paginatedQuotes.map((quote) => {
-              const dynamicData = getDynamicValidationData(quote);
-              const config = statusConfig[dynamicData.status] || {
+              const validationData = getValidationData(quote);
+              const config = statusConfig[validationData.status] || {
                 icon: AlertCircle,
-                label: dynamicData.status || "Unknown",
+                label: validationData.status || "Unknown",
                 badgeClass: "bg-gray-100 text-gray-800 border-gray-200",
               };
               const Icon = config.icon;
@@ -309,8 +246,8 @@ export const QuoteTable = ({ quotes, onQuoteClick, sortBy = "none", onSort, onAp
                     </Badge>
                   </td>
                   <td className="px-4 py-3 text-sm text-center">
-                    <span className={dynamicData.passed === dynamicData.total ? "text-success" : "text-muted-foreground"}>
-                      {dynamicData.passed}/{dynamicData.total}
+                    <span className={validationData.passed === validationData.total ? "text-success" : "text-muted-foreground"}>
+                      {validationData.passed}/{validationData.total}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm text-right">

@@ -160,6 +160,19 @@ PRICING INTELLIGENCE:
 - Large deals (>$500k) may qualify for higher discounts
 - Renewals typically maintain similar discount levels
 
+QUANTITY AND PRICING RULES (CRITICAL):
+- quantity represents the NUMBER OF LICENSES/SEATS/USERS being purchased, NOT the number of products
+- When multiple products are bundled, list_price should be the SUM of all product list prices
+- Do NOT set quantity to the number of products in the bundle - this is a common error
+- If the user does not specify a license/seat count, set quantity to 1 or null
+- net_price = list_price * quantity * (1 - discount_percentage/100)
+- Example: 3 products at $50k + $75k + $120k = list_price of $245k, quantity of 1
+
+BUDGET CONSTRAINTS:
+- If the user specifies a budget, ensure total_value does not exceed it
+- When products exceed the budget, adjust quantities or flag the constraint in chain_of_thought
+- Budget should inform the final total_value, not be ignored
+
 CONTRACT TERMS:
 - Standard term: 12 months
 - Enterprise customers often prefer 24-36 month terms

@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { QuoteTable } from "@/components/QuoteTable";
-import { AutomationSettings } from "@/components/AutomationSettings";
 import type { QuoteStatus } from "@/components/QuoteCard";
 import { QuoteDetail } from "./QuoteDetail";
 import { Badge } from "@/components/ui/badge";
@@ -10,8 +9,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Search, Filter, X } from "lucide-react";
-import { ValidationService } from "@/lib/validation-service";
-import { SupabaseService } from "@/lib/supabase-service";
 
 interface Quote {
   id: string;
@@ -41,72 +38,30 @@ export function QuoteDashboard({
   const [opportunityTypeFilter, setOpportunityTypeFilter] = useState<string>("all");
   const [showFilters, setShowFilters] = useState(false);
   const [sortBy, setSortBy] = useState<string>("none");
-  const [dynamicStatusCounts, setDynamicStatusCounts] = useState({
-    autoAccept: 0,
-    autoFail: 0,
-    flagReview: 0
-  });
-  const [isCalculatingStatus, setIsCalculatingStatus] = useState(false);
 
-  // Check if everything is still loading
-  const isEverythingLoading = isCalculatingStatus;
-
-  // Calculate dynamic status counts
-  useEffect(() => {
-    const calculateDynamicStatusCounts = async () => {
-      setIsCalculatingStatus(true);
-
-      const counts = {
-        autoAccept: 0,
-        autoFail: 0,
-        flagReview: 0
-      };
-
-      // Process quotes in batches to avoid overwhelming the system
-      const batchSize = 10;
-      for (let i = 0; i < allQuotes.length; i += batchSize) {
-        const batch = allQuotes.slice(i, i + batchSize);
-
-        await Promise.all(batch.map(async (quote) => {
-          try {
-            // Get full quote data
-            const fullQuoteData = await SupabaseService.getQuoteById(quote.id);
-            if (fullQuoteData) {
-              // Calculate real validation results
-              const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
-              const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
-
-              switch (calculatedStatus) {
-                case 'auto-accept':
-                  counts.autoAccept++;
-                  break;
-                case 'auto-fail':
-                  counts.autoFail++;
-                  break;
-                case 'flag-review':
-                  counts.flagReview++;
-                  break;
-              }
-            }
-          } catch (error) {
-            console.error(`Error calculating status for quote ${quote.id}:`, error);
-          }
-        }));
-      }
-
-      setDynamicStatusCounts(counts);
-      setIsCalculatingStatus(false);
+  // Use stored status counts from quotes (no recalculation needed)
+  const statusCounts = useMemo(() => {
+    const counts = {
+      autoAccept: 0,
+      autoFail: 0,
+      flagReview: 0
     };
 
-    if (allQuotes.length > 0) {
-      calculateDynamicStatusCounts();
-    } else {
-      setDynamicStatusCounts({
-        autoAccept: 0,
-        autoFail: 0,
-        flagReview: 0
-      });
-    }
+    allQuotes.forEach((quote) => {
+      switch (quote.status) {
+        case 'auto-accept':
+          counts.autoAccept++;
+          break;
+        case 'auto-fail':
+          counts.autoFail++;
+          break;
+        case 'flag-review':
+          counts.flagReview++;
+          break;
+      }
+    });
+
+    return counts;
   }, [allQuotes]);
 
   // Get unique opportunity types for filter
@@ -181,21 +136,6 @@ export function QuoteDashboard({
 
   if (selectedQuote) {
     return <QuoteDetail quote={selectedQuote} onBack={() => setSelectedQuote(null)} />;
-  }
-
-  // Show full-page loader while calculations are in progress
-  if (isEverythingLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <h2 className="text-2xl font-bold mb-2">Calculating Validations</h2>
-          <p className="text-muted-foreground">
-            Processing dynamic validation calculations for all quotes...
-          </p>
-        </div>
-      </div>
-    );
   }
 
   return (
@@ -299,16 +239,11 @@ export function QuoteDashboard({
           <div className="bg-card p-6 rounded-lg border">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-muted-foreground mb-1">
-                  Auto-Accept
-                  {isCalculatingStatus && (
-                    <span className="ml-2 inline-block animate-spin rounded-full h-3 w-3 border-b-2 border-blue-600"></span>
-                  )}
-                </p>
-                <p className="text-3xl font-bold text-success">{dynamicStatusCounts.autoAccept}</p>
+                <p className="text-sm text-muted-foreground mb-1">Auto-Accept</p>
+                <p className="text-3xl font-bold text-success">{statusCounts.autoAccept}</p>
               </div>
               <Badge className="bg-success/20 text-success">
-                {allQuotes.length > 0 ? Math.round((dynamicStatusCounts.autoAccept / allQuotes.length) * 100) : 0}%
+                {allQuotes.length > 0 ? Math.round((statusCounts.autoAccept / allQuotes.length) * 100) : 0}%
               </Badge>
             </div>
           </div>
@@ -316,16 +251,11 @@ export function QuoteDashboard({
           <div className="bg-card p-6 rounded-lg border">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-muted-foreground mb-1">
-                  Flag for Review
-                  {isCalculatingStatus && (
-                    <span className="ml-2 inline-block animate-spin rounded-full h-3 w-3 border-b-2 border-blue-600"></span>
-                  )}
-                </p>
-                <p className="text-3xl font-bold text-warning">{dynamicStatusCounts.flagReview}</p>
+                <p className="text-sm text-muted-foreground mb-1">Flag for Review</p>
+                <p className="text-3xl font-bold text-warning">{statusCounts.flagReview}</p>
               </div>
               <Badge className="bg-warning/20 text-warning">
-                {allQuotes.length > 0 ? Math.round((dynamicStatusCounts.flagReview / allQuotes.length) * 100) : 0}%
+                {allQuotes.length > 0 ? Math.round((statusCounts.flagReview / allQuotes.length) * 100) : 0}%
               </Badge>
             </div>
           </div>
@@ -333,16 +263,11 @@ export function QuoteDashboard({
           <div className="bg-card p-6 rounded-lg border">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-muted-foreground mb-1">
-                  Auto-Fail
-                  {isCalculatingStatus && (
-                    <span className="ml-2 inline-block animate-spin rounded-full h-3 w-3 border-b-2 border-blue-600"></span>
-                  )}
-                </p>
-                <p className="text-3xl font-bold text-destructive">{dynamicStatusCounts.autoFail}</p>
+                <p className="text-sm text-muted-foreground mb-1">Auto-Fail</p>
+                <p className="text-3xl font-bold text-destructive">{statusCounts.autoFail}</p>
               </div>
               <Badge className="bg-destructive/20 text-destructive">
-                {allQuotes.length > 0 ? Math.round((dynamicStatusCounts.autoFail / allQuotes.length) * 100) : 0}%
+                {allQuotes.length > 0 ? Math.round((statusCounts.autoFail / allQuotes.length) * 100) : 0}%
               </Badge>
             </div>
           </div>

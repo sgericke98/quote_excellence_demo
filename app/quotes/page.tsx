@@ -32,7 +32,7 @@ export default function QuotesPage() {
     fetchData();
   }, []);
 
-  // Listen for custom event when validation rules change
+  // Listen for custom event when validation rules change (explicit trigger only)
   useEffect(() => {
     const handleRulesChanged = async () => {
       console.log('📢 Rules changed event received, refetching quotes...');
@@ -49,23 +49,9 @@ export default function QuotesPage() {
 
     // Listen for custom event dispatched from rule-authoring page
     window.addEventListener('validation-rules-changed', handleRulesChanged);
-    
-    // Also refetch when page becomes visible (user navigates back from rule-authoring)
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        setTimeout(() => {
-          fetchData();
-        }, 500);
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('validation-rules-changed', handleRulesChanged);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleVisibilityChange);
     };
   }, []);
 

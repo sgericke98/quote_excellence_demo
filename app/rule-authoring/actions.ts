@@ -11,6 +11,11 @@ export async function authorRule(instruction: string, activateImmediately: boole
     activateImmediately,
   });
 
+  // If rule was activated immediately, update all quote statuses to reflect the new rule
+  if (activateImmediately) {
+    await ValidationService.updateAllQuoteStatuses();
+  }
+
   // Revalidate paths to ensure fresh data is shown
   revalidatePath("/rule-authoring");
   revalidatePath("/quotes");
@@ -30,13 +35,15 @@ export async function authorRule(instruction: string, activateImmediately: boole
 }
 
 export async function approveRule(ruleId: string, updatedBy?: string) {
-  console.log 
   const updated = await SupabaseService.updateValidationRule(ruleId, {
     status: "active",
     updated_by: updatedBy ?? "RuleAuthoringUI",
   });
 
   await ValidationService.clearRuleCache();
+  
+  // Update all quote statuses to reflect the newly activated rule
+  await ValidationService.updateAllQuoteStatuses();
   
   // Revalidate paths to ensure fresh data is shown
   revalidatePath("/rule-authoring");
@@ -55,17 +62,16 @@ export async function deleteRule(ruleId: string) {
   await SupabaseService.deleteValidationRule(ruleId);
   await ValidationService.clearRuleCache();
   
+  // Update all quote statuses to reflect the deleted rule
+  await ValidationService.updateAllQuoteStatuses();
+  
   // Revalidate paths to ensure fresh data is shown
   revalidatePath("/rule-authoring");
   revalidatePath("/quotes");
   revalidatePath("/", "layout"); // Revalidate root layout
-
-  // Note: Client-side components will need to refresh their data manually
-  // or we can trigger a background revalidation of all quotes
-  // For now, the cache is cleared and paths are revalidated
   
   return { 
     success: true,
-    message: "Rule deleted. Quotes may need to be refreshed to see updated validation results."
+    message: "Rule deleted and quote validations updated."
   };
 }

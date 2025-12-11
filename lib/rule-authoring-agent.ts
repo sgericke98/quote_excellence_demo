@@ -612,13 +612,14 @@ export class RuleAuthoringAgent {
       });
 
       // Step 4: Call OpenAI with structured outputs using enhanced client
+      const ruleAuthoringModel = config.ruleAuthoringModel;
       aiLogger.info('Calling OpenAI API for rule authoring', {
         correlationId,
-        model: config.model,
+        model: ruleAuthoringModel,
       });
 
       const completion = await openai.createChatCompletion({
-        model: config.model,
+        model: ruleAuthoringModel,
         messages: [
           {
             role: "system",
@@ -885,7 +886,7 @@ export class RuleAuthoringAgent {
       const estimatedCost = aiLogger.calculateTokenCost(
         usage.prompt_tokens || 0,
         usage.completion_tokens || 0,
-        config.model
+        ruleAuthoringModel
       );
 
       // Audit logging
@@ -894,7 +895,7 @@ export class RuleAuthoringAgent {
         'rule_authoring',
         instruction,
         outputText,
-        config.model,
+        ruleAuthoringModel,
         {
           inputTokens: usage.prompt_tokens || 0,
           outputTokens: usage.completion_tokens || 0,
@@ -949,7 +950,7 @@ export class RuleAuthoringAgent {
         'rule_authoring',
         instruction,
         null,
-        config.model,
+        config.ruleAuthoringModel,
         {
           inputTokens: 0,
           outputTokens: 0,

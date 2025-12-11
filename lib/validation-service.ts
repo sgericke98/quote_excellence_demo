@@ -258,6 +258,9 @@ export class ValidationService {
     console.log("🔍 ValidationService - Starting bulk status update for all quotes");
     
     try {
+      // Force refresh the rules cache to ensure we have the latest rules
+      await this.clearRuleCache();
+      
       const allQuotes = await SupabaseService.getAllQuotesServerSide();
       console.log(`🔍 ValidationService - Found ${allQuotes.length} quotes to update`);
       
@@ -272,20 +275,19 @@ export class ValidationService {
             continue;
           }
           
-          const validationResults = await this.generateValidationResults(fullQuoteData);
+          const validationResults = await this.generateValidationResults(fullQuoteData, { forceRefreshRules: false });
           const calculatedStatus = this.calculateQuoteStatus(validationResults);
           const summary = this.getValidationSummary(validationResults);
           
-          if (fullQuoteData.status !== calculatedStatus) {
-            console.log(`🔍 Updating quote ${quote.id}: ${fullQuoteData.status} → ${calculatedStatus}`);
-            await SupabaseService.updateQuoteStatus(
-              quote.id,
-              calculatedStatus,
-              summary.passed,
-              summary.total
-            );
-            updatedCount++;
-          }
+          // Always update ALL quotes to ensure totals are consistent across all quotes
+          console.log(`🔍 Updating quote ${quote.id}: ${fullQuoteData.status}→${calculatedStatus}, validations=${summary.passed}/${summary.total}`);
+          await SupabaseService.updateQuoteStatus(
+            quote.id,
+            calculatedStatus,
+            summary.passed,
+            summary.total
+          );
+          updatedCount++;
         } catch (error) {
           console.error(`Error updating quote ${quote.id}:`, error);
           errorCount++;

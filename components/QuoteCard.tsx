@@ -1,9 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, XCircle, AlertCircle } from "lucide-react";
-import { useState, useEffect } from "react";
-import { ValidationService } from "@/lib/validation-service";
-import { SupabaseService } from "@/lib/supabase-service";
 
 export type QuoteStatus = "auto-accept" | "auto-fail" | "flag-review" | "draft";
 
@@ -53,44 +50,8 @@ export const QuoteCard = ({
   totalValidations,
   onClick,
 }: QuoteCardProps) => {
-  const [dynamicValidationData, setDynamicValidationData] = useState<{
-    status: QuoteStatus;
-    passed: number;
-    total: number;
-  }>({
-    status: status,
-    passed: validationsPassed,
-    total: totalValidations
-  });
-
-  // Calculate dynamic validation data
-  useEffect(() => {
-    const calculateDynamicValidation = async () => {
-      try {
-        // Get full quote data
-        const fullQuoteData = await SupabaseService.getQuoteById(quoteId);
-        if (fullQuoteData) {
-          // Calculate real validation results
-          const validationResults = await ValidationService.generateValidationResults(fullQuoteData);
-          const summary = ValidationService.getValidationSummary(validationResults);
-          const calculatedStatus = ValidationService.calculateQuoteStatus(validationResults);
-          
-          setDynamicValidationData({
-            status: calculatedStatus,
-            passed: summary.passed,
-            total: summary.total
-          });
-        }
-      } catch (error) {
-        console.error(`Error calculating validation for quote ${quoteId}:`, error);
-        // Keep original data on error
-      }
-    };
-
-    calculateDynamicValidation();
-  }, [quoteId]);
-
-  const config = statusConfig[dynamicValidationData.status];
+  // Use the stored validation data directly (no recalculation)
+  const config = statusConfig[status];
   const StatusIcon = config.icon;
 
   return (
@@ -127,7 +88,7 @@ export const QuoteCard = ({
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Validations</span>
             <span className="font-medium">
-              {dynamicValidationData.passed}/{dynamicValidationData.total} Passed
+              {validationsPassed}/{totalValidations} Passed
             </span>
           </div>
         </div>

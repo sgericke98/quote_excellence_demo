@@ -1091,13 +1091,36 @@ export class OpenAIQuoteAgent {
     return null;
   }
 
+  /**
+   * Count the number of products in a product_family string (products are separated by '+')
+   */
+  private static countProducts(productFamily: string | null | undefined): number {
+    if (!productFamily || typeof productFamily !== 'string') {
+      return 0;
+    }
+    return productFamily.split('+').map(p => p.trim()).filter(p => p.length > 0).length;
+  }
+
   private static applyDiscountToPricing(parsedData: any, discountPercentage: number): void {
     const listPrice = typeof parsedData.list_price === "number" && Number.isFinite(parsedData.list_price)
       ? parsedData.list_price
       : null;
-    const quantity = typeof parsedData.quantity === "number" && Number.isFinite(parsedData.quantity)
+    let quantity = typeof parsedData.quantity === "number" && Number.isFinite(parsedData.quantity)
       ? parsedData.quantity
       : null;
+
+    // Safeguard: Detect if quantity was incorrectly set to the product count
+    // When quantity equals the number of products and there are multiple products,
+    // it's likely an error - the AI confused product count with license count
+    const productCount = this.countProducts(parsedData.product_family);
+    if (quantity !== null && quantity === productCount && productCount > 1) {
+      console.warn(
+        `Detected quantity (${quantity}) equals product count (${productCount}). ` +
+        `Resetting quantity to 1 as this appears to be an error.`
+      );
+      quantity = 1;
+      parsedData.quantity = 1;
+    }
 
     if (listPrice !== null) {
       const effectiveQuantity = quantity && quantity > 0 ? quantity : 1;
